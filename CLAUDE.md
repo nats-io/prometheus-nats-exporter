@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-prometheus-nats-exporter is a Prometheus exporter for NATS server monitoring. It aggregates metrics from NATS server HTTP monitoring endpoints (varz, connz, subz, routez, healthz, jsz, etc.) and exposes them in Prometheus format.
+prometheus-nats-exporter is a Prometheus exporter for NATS server monitoring. It polls NATS server HTTP monitoring endpoints (varz, connz, subsz, routez, gatewayz, leafz, accstatz, accountz, healthz, jsz) and exposes them in Prometheus format.
 
 ### Place in the ecosystem
 
@@ -14,146 +14,83 @@ prometheus-nats-exporter is a Prometheus exporter for NATS server monitoring. It
 
 ## Build and Test Commands
 
-### Building
 ```bash
-make build          # Build the binary
+make build          # go build
+make test           # go test -v -race -count=1 -parallel=1, one package at a time (test/, collector/, exporter/)
+make test-cov       # same, plus collector.out and exporter.out coverage profiles
+make lint           # go vet + golangci-lint (must be installed; config in .golangci.yaml)
+make dockerx        # docker buildx bake --load
+
+# Single package / single test
+go test -v -race -count=1 -parallel=1 ./collector/... -run TestName
 ```
 
-### Testing
-```bash
-make test           # Run all tests with race detection
-make test-cov       # Run tests with coverage output (generates collector.out and exporter.out)
-
-# Run tests for specific packages
-go test -v -race -count=1 -parallel=1 ./test/...
-go test -v -race -count=1 -parallel=1 ./collector/...
-go test -v -race -count=1 -parallel=1 ./exporter/...
-```
-
-### Linting
-```bash
-make lint           # Run go vet and golangci-lint
-```
-
-Note: Linting requires golangci-lint to be installed. See `.golangci.yaml` for enabled linters.
-
-### Formatting
-Always format Go code with:
-```bash
-go fmt ./...
-```
-
-### Docker
-```bash
-make dockerx        # Build docker image using buildx
-```
+- Tests start embedded NATS servers and static HTTP fixture servers on **fixed ports** (`ClientPort=11224`, `MonitorPort=11424`, `StaticPort=11425` in `test/test.go`). Don't add `t.Parallel()`, and prefer `make test` over `go test ./...`, which runs packages concurrently on the same ports.
+- golangci-lint enforces `gofmt` and `goimports`; run `go fmt ./...` before committing.
 
 ### Running the Exporter
+
 ```bash
-# Basic usage - monitor varz endpoint
 ./prometheus-nats-exporter -varz "http://localhost:8222"
-
-# With multiple endpoints
 ./prometheus-nats-exporter -varz -connz -routez "http://localhost:8222"
-
-# Default metrics endpoint
-# http://0.0.0.0:7777/metrics
+./prometheus-nats-exporter -jsz all "http://localhost:8222"
+# Serves http://0.0.0.0:7777/metrics by default (-port, -addr, -path)
 ```
 
-If no metric flags are passed, the exporter defaults to `-varz` only (not "nothing"). See `main.go` flag handling.
+- With no metric flags, the exporter defaults to `-varz` only (not "nothing").
+- **Server ID** (the `server_id` label), from the positional URL argument:
+  - `http://host:8222` → ID is `scheme://host` (default)
+  - `myid,http://host:8222` → explicit ID
+  - single URL + `-use_internal_server_id` / `-use_internal_server_name` → fetched from `/varz`, retrying every `-ri` seconds (default 30) until the server answers
+- Several URLs are accepted but print a warning; one exporter per server is the supported model.
+- Scrape endpoint: HTTPS via `-tlscert`/`-tlskey` (`-tlscacert` adds client cert verification); basic auth via `-http_user`/`-http_pass` (bcrypt hashes accepted).
+- Logging: stdout by default; `-l` file, `-s` syslog, `-r` remote syslog; `-D`/`-V`/`-DV` for debug/trace.
 
 ## Architecture
 
-### Package Structure
+**`main.go`** — flag parsing, server ID resolution, SIGINT/SIGTERM shutdown.
 
-**`main.go`** - Entry point
-- Parses command-line flags
-- Creates exporter instance
-- Manages graceful shutdown
-- Supports multiple NATS servers (though not recommended per Prometheus best practices)
-- Handles server ID parsing: can use URL-based ID, custom ID, or fetch from /varz endpoint
+**`exporter/`** — `NATSExporter` owns the HTTP server and a private `prometheus.NewRegistry()` (not the global default registry), creates one collector per enabled endpoint, and validates the `-jsz` options. The package is also used as a Go library (`NewExporter`, `AddServer`, `Start`, `Stop`), so treat its exported identifiers as public API.
 
-**`exporter/`** - HTTP server and coordination
-- `NATSExporter`: Main coordinator that manages HTTP server and collectors
-- Registers Prometheus collectors for each enabled metric type
-- Handles basic auth for scrape endpoint if configured
-- Supports TLS configuration
-- Default listen: `0.0.0.0:7777/metrics`
+**`collector/`** — one file per endpoint; `NewCollector` in `collector.go` dispatches by endpoint name.
 
-**`collector/`** - Metric collection logic
-- Each NATS endpoint has its own collector file (e.g., `varz.go`, `connz.go`, `jsz.go`)
-- `NATSCollector`: Base type for standard collectors using reflection-based metric extraction (`objectToMetrics` in `collector.go`)
-- JetStream collector (`jsz.go`): Custom implementation using Prometheus `Describe`/`Collect` pattern — required because nested account→stream→consumer hierarchy needs typed labels with fixed cardinality
-- Custom (non-reflection) collectors: `connz.go`, `gatewayz.go`, `leafz.go`, `routez.go`, `accountz.go`, `accstatz.go`, `healthz.go`, `jsz.go`. Reflection-only endpoints: `varz`, `subsz`
-- Collectors poll NATS HTTP endpoints and transform JSON responses into Prometheus metrics
-- All metrics are gauges (snapshots of current state)
-- Metric naming: Uses "gnatsd" namespace for backward compatibility (not "nats")
-- **Reflection skip-list** (`collector.go:338-348`): 8 top-level JSON fields are explicitly dropped (`cluster_*`, `gateway_*`, `trusted_operators_claim`). Adding a new field to varz/etc. does NOT automatically expose it if it matches one of these prefixes
-- **`healthz.go` dual-metric pattern**: emits both numeric `status` (0=ok, 1=error) and `statusValue` with a `value` label (`ok|unreachable|error`). Both are intentional — preserve when modifying
-- **`mapKeys()` schema drift**: collector tracks response keys across polls; if NATS server changes its JSON shape, collectors are re-initialized rather than silently dropping new fields
+- **Reflection-based** (`NATSCollector` + `objectToMetrics` in `collector.go`), used only for `varz` and `subsz`:
+  - Nested JSON is flattened into metric names (`cluster.tls_timeout` → `cluster_tls_timeout`); every JSON number becomes a gauge.
+  - String fields are dropped unless their key is in `labelKeys` (`server_id`, `server_name`, `version`, `domain`, `leader`, `name`, `start`, `config_load_time`). RFC3339 values become Unix-timestamp gauges; other allowed strings become a gauge set to 1 with a `value` label.
+  - `skipFQN` drops a fixed set of flattened names (`leaf`, `trusted_operators_claim`, some `cluster_*`/`gateway_*` port and timeout settings). Matching is exact, not by prefix.
+  - `mapKeys()` tracks response keys between scrapes; if the server's JSON shape changes, metrics are rebuilt rather than silently missing new fields.
+- **Hand-written** (`Describe`/`Collect` with explicit `prometheus.Desc`s): `connz`, `routez`, `gatewayz`, `leafz`, `accstatz`, `accountz`, `healthz`, `jsz`. New server fields on these endpoints are **not** picked up automatically; add them explicitly. `jsz` is hand-written because its account→stream→consumer hierarchy needs typed labels with fixed cardinality.
+- **`healthz.go` dual-metric pattern**: `healthz_status` is 0=ok / 1=not ok and is only emitted when the HTTP call succeeded; `healthz_status_value` is always emitted, with **inverted** polarity (1=ok) and a `value` label holding the server's status string or `unreachable`. Both are intentional; preserve them when modifying.
+- Polling is synchronous inside `Collect()`: every Prometheus scrape makes live HTTP requests to NATS, and nothing is cached. Collectors embed `sync.Mutex` and lock for the whole collection.
+- HTTP timeouts are **not** configurable: `jsz` uses a hard-coded 5s client; every other collector uses `http.DefaultClient`, which has no timeout.
+- All metrics are gauges, including counter-like values.
 
-**`test/`** - Testing utilities
-- Provides helpers to run embedded NATS servers for testing
-- Default ports: ClientPort=11224, MonitorPort=11424, StaticPort=11425
-- **Static fixture servers** for endpoints not easily exercised from an embedded NATS: `RunJszStaticServer`, `RunGatewayzStaticServer`, `RunAccstatzStaticServer`, `RunLeafzStaticServer`. New collector tests for these endpoints should use the static-server pattern, not try to coerce embedded NATS into producing the shape
+**`test/`** — test helpers: embedded NATS servers (`RunServer`, `RunJetStreamServerWithPorts`, …) and **static fixture servers** serving canned JSON from `test/data.go` (`RunJszStaticServer`, `RunGatewayzStaticServer`, `RunAccstatzStaticServer`, `RunLeafzStaticServer`, `RunRoutezStaticServer`). For endpoints whose output is hard to produce from an embedded server, add a static fixture instead of coercing embedded NATS into the right shape.
 
-### Key Architectural Patterns
+### Metric naming
 
-1. **Dual API**: Can be used as standalone binary OR embedded as a Go library
-2. **Collector Registration**: Each metric type (varz, connz, etc.) registers as a Prometheus collector
-3. **Server ID Handling**: Three modes:
-   - URL-based (default): Uses scheme://host as ID
-   - Custom: Format `id,url`
-   - Internal: Fetches ServerID or ServerName from /varz endpoint
-4. **Retry Logic**: If NATS server is unavailable, retries with configurable interval (default 30s)
-5. **Logging**: Supports console, file, syslog, and remote syslog
+- Format: `<namespace>_<subsystem>_<name>`. Core endpoints use namespace `gnatsd` (kept for backward compatibility, not `nats`) and the endpoint as subsystem, e.g. `gnatsd_varz_connections`, `gnatsd_routez_route_rtt_seconds`.
+- JetStream uses namespace `jetstream` and the hierarchy level as subsystem: `jetstream_{server,account,stream,consumer}_*`.
+- `-prefix` replaces **both** namespaces. The `nats-io/k8s` Helm charts run with `-prefix nats`, so Helm users see `nats_varz_*` and `nats_stream_*` where binary users see `gnatsd_varz_*` and `jetstream_stream_*`. Evaluate any naming change against both; both dashboard variants live in `walkthrough/`.
 
-### Metric Collection Flow
+### JetStream (`-jsz`)
 
-1. Exporter creates HTTP server on specified port
-2. For each enabled metric type, creates corresponding collector
-3. Collectors are registered with Prometheus registry
-4. On scrape request to `/metrics`:
-   - Prometheus calls `Collect()` on each registered collector
-   - Collector makes HTTP request to NATS monitoring endpoint
-   - JSON response is parsed and converted to Prometheus metrics
-   - Metrics are returned to Prometheus
+`-jsz` takes a single, case-insensitive value: not a boolean and not a comma-separated list. Any other value fails startup, and an empty value disables JetStream collection.
 
-### JetStream Metrics
+| Value | Polls |
+| --- | --- |
+| `accounts` / `account` | `/jsz?accounts=true` |
+| `streams` / `stream` | `/jsz?streams=true` |
+| `consumers` / `consumer` / `all` | `/jsz?consumers=true&config=true&raft=true` |
 
-JetStream metrics (`-jsz` flag) support filtering:
-- `streams`: Stream-level metrics only
-- `accounts`: Account-level metrics only
-- `consumers`: Consumer-level metrics only
-- Can combine: `-jsz "streams,consumers"`
-- `-jsz` value is a string filter, not a boolean. Empty string disables JetStream collection
+Stream/consumer metadata can be promoted to labels:
 
-**Custom label injection from stream/consumer metadata**:
-- `-jsz_stream_meta_keys "key1,key2"` — promote stream metadata entries to Prometheus labels
-- `-jsz_consumer_meta_keys "key1,key2"` — same for consumer metadata
-- Key names are regex-validated (`[a-zA-Z0-9_]+`); invalid entries fail startup
-
-## Development Notes
-
-- Metric namespace is "gnatsd" (not "nats") for backward compatibility with existing dashboards
-- **Helm override**: `nats-io/k8s` Helm charts run the exporter with `-prefix nats`, producing `nats_*` metrics. Any namespace/prefix change must be evaluated against **both** worlds — bare-binary dashboards expect `gnatsd_*`, Helm dashboards expect `nats_*`. Both dashboard variants ship in `walkthrough/`
-- All metrics are implemented as gauges (set on each scrape)
-- The exporter is designed to run alongside each NATS server (1:1 mapping recommended)
-- Server response keys are tracked to detect when NATS server metrics change
-- HTTP client has configurable timeout for polling NATS endpoints
+- `-jsz_stream_meta_keys "k1,k2"` → `stream_meta_<key>` labels on stream metrics and everything derived from them (consumer, source, mirror)
+- `-jsz_consumer_meta_keys "k1,k2"` → `consumer_meta_<key>` labels on consumer metrics
 
 ## Release & distribution
 
-- **Docker**: `natsio/prometheus-nats-exporter:{latest,version}` on Docker Hub, built via `docker-bake.hcl` + `.github/workflows/release.yaml`
+- **Docker**: `natsio/prometheus-nats-exporter:{latest,version}` on Docker Hub (linux amd64, arm/v6, arm/v7, arm64), built via `docker-bake.hcl` + `.github/workflows/release.yaml`
 - **Binaries**: GoReleaser (`.goreleaser.yml`) produces multi-arch builds — linux (amd64, arm/v6, arm/v7, arm64, 386, mips64le, s390x), macOS, Windows, FreeBSD
 - **Packages**: Debian `.deb` via `nfpms` block in GoReleaser config
 - **Downstream**: `nats-io/k8s` Helm charts embed this as a sidecar; changes to flags or metric names ripple to chart users
-
-## GitHub CLI Integration
-
-Use `gh` CLI for GitHub operations:
-```bash
-gh pr view <number>     # View PR details
-gh pr diff <number>     # View PR diff
-gh issue list           # List issues
-```
