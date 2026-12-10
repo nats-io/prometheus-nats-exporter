@@ -515,6 +515,7 @@ func TestExpvarzMetrics(t *testing.T) {
 		{"gnatsd_expvarz_memstats_heap_alloc_bytes", false, 1610612736},
 		{"gnatsd_expvarz_memstats_heap_objects", false, 456789},
 		{"gnatsd_expvarz_memstats_heap_inuse_bytes", false, 1879048192},
+		{"gnatsd_expvarz_memstats_heap_released_bytes", false, 536870912},
 		{"gnatsd_expvarz_memstats_next_gc_bytes", false, 2147483648},
 		{"gnatsd_expvarz_memstats_sys_bytes", false, 4294967296},
 		{"gnatsd_expvarz_memstats_last_gc_time_seconds", false, 1760000000.5},

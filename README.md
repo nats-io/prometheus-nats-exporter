@@ -1,3 +1,4 @@
+| `gnatsd_expvarz_memstats_heap_released_bytes` | gauge | `HeapReleased` |
 [![License][License-Image]][License-Url] ![Build][Build-Status-Image] [![Coverage][Coverage-Image]][Coverage-Url]
 
 # The Prometheus NATS Exporter
@@ -189,6 +190,10 @@ slowly to a change. For current GC activity use
 and `rate(gnatsd_expvarz_memstats_gc_pause_seconds_total[5m])` (fraction of
 time spent in stop-the-world pauses). `rate(gnatsd_expvarz_memstats_alloc_bytes_total[5m])`
 is the allocation rate that drives GC frequency.
+
+`GOMEMLIMIT` is enforced against `Sys - HeapReleased`. `Sys` does not go down
+when the scavenger returns memory to the OS, so compare the limit with
+`gnatsd_expvarz_memstats_sys_bytes - gnatsd_expvarz_memstats_heap_released_bytes`.
 
 # The NATS Prometheus Exporter API
 

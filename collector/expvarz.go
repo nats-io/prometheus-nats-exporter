@@ -67,6 +67,8 @@ func newExpvarzCollector(system, endpoint string, servers []*CollectedServer) pr
 				prometheus.GaugeValue, func(ms *runtime.MemStats) float64 { return float64(ms.HeapObjects) }),
 			m("memstats_heap_inuse_bytes", "Bytes in in-use heap spans.",
 				prometheus.GaugeValue, func(ms *runtime.MemStats) float64 { return float64(ms.HeapInuse) }),
+			m("memstats_heap_released_bytes", "Bytes of heap memory returned to the OS.",
+				prometheus.GaugeValue, func(ms *runtime.MemStats) float64 { return float64(ms.HeapReleased) }),
 			m("memstats_next_gc_bytes", "Target heap size of the next GC cycle.",
 				prometheus.GaugeValue, func(ms *runtime.MemStats) float64 { return float64(ms.NextGC) }),
 			m("memstats_sys_bytes", "Total bytes of memory obtained from the OS.",
