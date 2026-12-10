@@ -14,6 +14,13 @@
 package test
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -22,4 +29,36 @@ func TestCreateClientConnSubscribeAndPublish(t *testing.T) {
 	defer s.Shutdown()
 
 	CreateClientConnSubscribeAndPublish(t).Close()
+}
+
+func TestRunHTTPSServer(t *testing.T) {
+	s := RunHTTPSServer()
+	defer s.Shutdown()
+
+	// Plain NATS clients still connect, so existing helpers keep working.
+	CreateClientConnSubscribeAndPublish(t).Close()
+
+	pem, err := os.ReadFile(CACertFile)
+	if err != nil {
+		t.Fatalf("reading CA file: %v", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		t.Fatal("no certificates in CA file")
+	}
+	client := &http.Client{Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+	}}
+	resp, err := client.Get(fmt.Sprintf("https://127.0.0.1:%d/healthz", MonitorPort))
+	if err != nil {
+		t.Fatalf("https healthz: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading healthz body: %v", err)
+	}
+	if !strings.Contains(string(body), `"status":"ok"`) {
+		t.Fatalf("unexpected healthz body: %s", body)
+	}
 }

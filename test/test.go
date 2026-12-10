@@ -42,6 +42,17 @@ const MonitorPort = 11424
 // StaticPort is where static nats metrics are served
 const StaticPort = 11425
 
+// Test certificate paths, relative to a package directory such as collector/
+// or exporter/. Server and client certificates are signed by CACertFile and
+// carry the SANs localhost and 127.0.0.1.
+const (
+	CACertFile     = "../test/certs/ca.pem"
+	ServerCertFile = "../test/certs/server.pem"
+	ServerKeyFile  = "../test/certs/server.key"
+	ClientCertFile = "../test/certs/client.pem"
+	ClientKeyFile  = "../test/certs/client.key"
+)
+
 // RunServer runs the NATS server in a go routine
 func RunServer() *server.Server {
 	return RunServerWithPorts(ClientPort, MonitorPort)
@@ -202,6 +213,46 @@ func RunServerWithPortsAndName(cport, mport int, serverName string) *server.Serv
 // RunServerWithPorts runs the NATS server with a monitor port in a go routine
 func RunServerWithPorts(cport, mport int) *server.Server {
 	return RunServerWithPortsAndName(cport, mport, "")
+}
+
+// RunHTTPSServer runs a NATS server that serves its monitoring endpoint over
+// https on MonitorPort, using ServerCertFile. nats-server reuses that TLS
+// config for the client port, so AllowNonTLS keeps plain client connections
+// (CreateClientConnSubscribeAndPublish) working.
+func RunHTTPSServer() *server.Server {
+	resetPreviousHTTPConnections()
+
+	tc, err := server.GenTLSConfig(&server.TLSConfigOpts{
+		CertFile: ServerCertFile,
+		KeyFile:  ServerKeyFile,
+	})
+	if err != nil {
+		panic(fmt.Sprintf("Unable to create the server TLS config (%v)", err))
+	}
+
+	opts := &server.Options{
+		Host:        "127.0.0.1",
+		Port:        ClientPort,
+		HTTPHost:    "127.0.0.1",
+		HTTPSPort:   MonitorPort,
+		TLSConfig:   tc,
+		AllowNonTLS: true,
+		NoLog:       true,
+		NoSigs:      true,
+	}
+
+	s, err := server.NewServer(opts)
+	if err != nil {
+		panic(fmt.Sprintf("No NATS Server object returned (%v)", err))
+	}
+
+	// Start opens the monitoring listener before the client listener, so
+	// once clients can connect the https endpoint is up too.
+	go s.Start()
+	if !s.ReadyForConnections(10 * time.Second) {
+		panic("Unable to start NATS Server with HTTPS monitoring")
+	}
+	return s
 }
 
 var tempRoot = filepath.Join(os.TempDir(), "exporter")
