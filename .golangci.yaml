@@ -1,0 +1,35 @@
+version: "2"
+linters:
+  enable:
+    - copyloopvar
+    - dupl
+    - gochecknoinits
+    - gocritic
+    - gocyclo
+    - lll
+    - misspell
+    - nakedret
+    - revive
+    - staticcheck
+    - unconvert
+    - unparam
+  disable:
+    - errcheck
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+issues:
+  max-same-issues: 0
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

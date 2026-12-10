@@ -1,4 +1,4 @@
-// Copyright 2017-2018 The NATS Authors
+// Copyright 2017-2024 The NATS Authors
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -18,8 +18,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -29,10 +31,10 @@ import (
 )
 
 const (
-	clientCert = "../test/certs/client-cert.pem"
-	clientKey  = "../test/certs/client-key.pem"
-	serverCert = "../test/certs/server-cert.pem"
-	serverKey  = "../test/certs/server-key.pem"
+	clientCert = "../test/certs/client.pem"
+	clientKey  = "../test/certs/client.key"
+	serverCert = "../test/certs/server.pem"
+	serverKey  = "../test/certs/server.key"
 	caCertFile = "../test/certs/ca.pem"
 )
 
@@ -52,7 +54,7 @@ func getStaticExporterTestOptions() (opts *NATSExporterOptions) {
 
 func httpGetSecure(url string) (*http.Response, error) {
 	tlsConfig := &tls.Config{}
-	caCert, err := ioutil.ReadFile(caCertFile)
+	caCert, err := os.ReadFile(caCertFile)
 	if err != nil {
 		return nil, fmt.Errorf("Got error reading RootCA file: %s", err)
 	}
@@ -113,7 +115,7 @@ func checkExporterFull(user, pass, addr, result, path string, secure bool, expec
 		return "", nil
 	}
 
-	body, err := ioutil.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", fmt.Errorf("got an error reading the body: %v", err)
 	}
@@ -139,12 +141,11 @@ func TestExporter(t *testing.T) {
 	opts.ListenPort = 0
 	opts.GetVarz = true
 	opts.GetConnz = true
+	opts.GetHealthz = true
 	opts.GetSubz = true
 	opts.GetGatewayz = true
 	opts.GetLeafz = true
 	opts.GetRoutez = true
-	opts.GetStreamingChannelz = true
-	opts.GetStreamingServerz = true
 
 	s := pet.RunServer()
 	defer s.Shutdown()
@@ -155,7 +156,41 @@ func TestExporter(t *testing.T) {
 	}
 	defer exp.Stop()
 
-	if err := checkExporter(exp.http.Addr().String(), false); err != nil {
+	if err := checkExporter(exp.addr, false); err != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestExporterRestart(t *testing.T) {
+	opts := getDefaultExporterTestOptions()
+	opts.ListenAddress = "localhost"
+	opts.ListenPort = 0
+	opts.GetVarz = true
+	opts.GetConnz = true
+	opts.GetHealthz = true
+	opts.GetSubz = true
+	opts.GetGatewayz = true
+	opts.GetLeafz = true
+	opts.GetRoutez = true
+
+	s := pet.RunServer()
+	defer s.Shutdown()
+
+	exp := NewExporter(opts)
+	if err := exp.Start(); err != nil {
+		t.Fatalf("%v", err)
+	}
+
+	if err := checkExporter(exp.addr, false); err != nil {
+		t.Fatalf("%v", err)
+	}
+	exp.Stop()
+
+	if err := exp.Start(); err != nil {
+		t.Fatalf("%v", err)
+	}
+	defer exp.Stop()
+	if err := checkExporter(exp.addr, false); err != nil {
 		t.Fatalf("%v", err)
 	}
 }
@@ -179,11 +214,11 @@ func TestExporterHTTPS(t *testing.T) {
 	defer exp.Stop()
 
 	// Check that we CANNOT connect with http
-	if err := checkExporter(exp.http.Addr().String(), false); err == nil {
+	if err := checkExporter(exp.addr, false); err == nil {
 		t.Fatalf("Did not receive expected error.")
 	}
 	// Check that we CAN connect with https
-	if err := checkExporter(exp.http.Addr().String(), true); err != nil {
+	if err := checkExporter(exp.addr, true); err != nil {
 		t.Fatalf("Received TLS error:  %v", err)
 	}
 }
@@ -197,8 +232,8 @@ func TestExporterHTTPSInvalidConfig(t *testing.T) {
 	checkExporterStart := func() {
 		exp := NewExporter(opts)
 		if err := exp.Start(); err == nil {
-			t.Fatalf("Did not receive expected error.")
 			exp.Stop()
+			t.Fatalf("Did not receive expected error.")
 		}
 	}
 
@@ -252,7 +287,7 @@ func TestExporterDefaultOptions(t *testing.T) {
 	}
 	defer exp.Stop()
 
-	if err := checkExporter(exp.http.Addr().String(), false); err != nil {
+	if err := checkExporter(exp.addr, false); err != nil {
 		t.Fatalf("%v", err)
 	}
 }
@@ -264,6 +299,7 @@ func TestExporterScrapePathOption(t *testing.T) {
 	opts.ScrapePath = "/some/other/path/to/metrics"
 	opts.GetVarz = true
 	opts.GetConnz = true
+	opts.GetHealthz = true
 	opts.GetSubz = true
 	opts.GetRoutez = true
 
@@ -276,7 +312,7 @@ func TestExporterScrapePathOption(t *testing.T) {
 	}
 	defer exp.Stop()
 
-	_, err := checkExporterFull("", "", exp.http.Addr().String(),
+	_, err := checkExporterFull("", "", exp.addr,
 		"gnatsd_varz_connections", "/some/other/path/to/metrics", false, http.StatusOK)
 	if err != nil {
 		t.Fatalf("%v", err)
@@ -299,7 +335,7 @@ func TestExporterScrapePathOptionAddsSlash(t *testing.T) {
 	}
 	defer exp.Stop()
 
-	_, err := checkExporterFull("", "", exp.http.Addr().String(),
+	_, err := checkExporterFull("", "", exp.addr,
 		"gnatsd_varz_connections", "/elsewhere", false, http.StatusOK)
 	if err != nil {
 		t.Fatalf("%v", err)
@@ -320,7 +356,7 @@ func TestExporterWait(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 
-	if err := checkExporter(exp.http.Addr().String(), false); err != nil {
+	if err := checkExporter(exp.addr, false); err != nil {
 		t.Fatalf("%v", err)
 	}
 
@@ -357,7 +393,7 @@ func TestExporterNoNATSServer(t *testing.T) {
 	}
 	defer exp.Stop()
 
-	if err := checkExporter(exp.http.Addr().String(), false); err == nil {
+	if err := checkExporter(exp.addr, false); err == nil {
 		t.Fatalf("Expected an error, received none.")
 	}
 	time.Sleep(2 * opts.RetryInterval)
@@ -368,7 +404,7 @@ func TestExporterNoNATSServer(t *testing.T) {
 
 	time.Sleep(opts.RetryInterval + (500 * time.Millisecond))
 
-	if err := checkExporter(exp.http.Addr().String(), false); err != nil {
+	if err := checkExporter(exp.addr, false); err != nil {
 		t.Fatalf("%v", err)
 	}
 }
@@ -440,8 +476,8 @@ func TestPortReuse(t *testing.T) {
 	// attempt to start another exporter on the same port
 	exp2 := NewExporter(opts)
 	if err := exp2.Start(); err == nil {
-		t.Fatalf("Did not receive expected error.")
 		exp2.Stop()
+		t.Fatalf("Did not receive expected error.")
 	}
 }
 
@@ -461,12 +497,12 @@ func TestExporterBounce(t *testing.T) {
 	if err := exp.Start(); err != nil {
 		t.Fatalf("Got an error starting the exporter: %v\n", err)
 	}
-	if err := checkExporter(exp.http.Addr().String(), false); err != nil {
+	if err := checkExporter(exp.addr, false); err != nil {
 		t.Fatalf("%v", err)
 	}
 	// test stop
 	exp.Stop()
-	if err := checkExporter(exp.http.Addr().String(), false); err == nil {
+	if err := checkExporter(exp.addr, false); err == nil {
 		t.Fatalf("Did not received expected error")
 	}
 
@@ -477,7 +513,7 @@ func TestExporterBounce(t *testing.T) {
 		t.Fatalf("Got an error starting the exporter: %v\n", err)
 	}
 	defer exp.Stop()
-	if err := checkExporter(exp.http.Addr().String(), false); err != nil {
+	if err := checkExporter(exp.addr, false); err != nil {
 		t.Fatalf("%v", err)
 	}
 }
@@ -508,7 +544,7 @@ func TestExporterStartNoServersConfigured(t *testing.T) {
 		t.Fatalf("Got an error starting the exporter: %v\n", err)
 	}
 	defer exp.Stop()
-	if err := checkExporter(exp.http.Addr().String(), false); err != nil {
+	if err := checkExporter(exp.addr, false); err != nil {
 		t.Fatalf("%v", err)
 	}
 }
@@ -531,8 +567,8 @@ func TestExporterStartNoMetricsSelected(t *testing.T) {
 	}
 
 	if err := exp.Start(); err == nil {
+		exp.Stop()
 		t.Fatalf("Did not receive expected error adding a server.")
-		defer exp.Stop()
 	}
 }
 
@@ -544,7 +580,7 @@ func testBasicAuth(opts *NATSExporterOptions, testuser, testpass string, expecte
 	}
 	defer exp.Stop()
 
-	_, err := checkExporterFull(testuser, testpass, exp.http.Addr().String(),
+	_, err := checkExporterFull(testuser, testpass, exp.addr,
 		"gnatsd_varz_connections", "/metrics", false, expectedRc)
 	return err
 }
@@ -555,6 +591,7 @@ func TestExporterBasicAuth(t *testing.T) {
 	opts.ListenPort = 0
 	opts.GetVarz = true
 	opts.GetConnz = true
+	opts.GetHealthz = true
 	opts.GetSubz = true
 	opts.GetRoutez = true
 
@@ -611,7 +648,7 @@ func TestExporterPrefix(t *testing.T) {
 	}
 	defer exp.Stop()
 
-	if _, err := checkExporterForResult(exp.http.Addr().String(), "test_varz_connections"); err != nil {
+	if _, err := checkExporterForResult(exp.addr, "test_varz_connections"); err != nil {
 		t.Fatalf("%v", err)
 	}
 }
@@ -634,7 +671,58 @@ func TestExporterGatewayz(t *testing.T) {
 	}
 	defer exp.Stop()
 
-	_, err := checkExporterForResult(exp.http.Addr().String(), "gnatsd_gatewayz_inbound_gateway_conn_in_msgs")
+	body, err := checkExporterForResult(exp.addr, "gnatsd_gatewayz_inbound_gateway_conn_in_msgs")
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+
+	// Regression for #420: the outbound gateway fixture uses a day-unit duration
+	// ("1d2h3m4s" = 93784s) that time.ParseDuration cannot handle. The custom
+	// parseDuration must report the real value instead of truncating to 0.
+	assertMetricValue(t, body, "gnatsd_gatewayz_outbound_gateway_conn_uptime_seconds", 93784)
+	assertMetricValue(t, body, "gnatsd_gatewayz_outbound_gateway_conn_idle_seconds", 86400)
+}
+
+// assertMetricValue finds the first sample line for the given metric name and
+// fails if its trailing value differs from want.
+func assertMetricValue(t *testing.T, body, metric string, want float64) {
+	t.Helper()
+	for _, line := range strings.Split(body, "\n") {
+		if !strings.HasPrefix(line, metric) {
+			continue
+		}
+		fields := strings.Fields(line)
+		got, err := strconv.ParseFloat(fields[len(fields)-1], 64)
+		if err != nil {
+			t.Fatalf("could not parse value from %q: %v", line, err)
+		}
+		if got != want {
+			t.Fatalf("%s = %v, want %v", metric, got, want)
+		}
+		return
+	}
+	t.Fatalf("metric %s not found in response", metric)
+}
+
+func TestExporterAccstatz(t *testing.T) {
+	opts := getStaticExporterTestOptions()
+	opts.ListenAddress = "localhost"
+	opts.ListenPort = 0
+	opts.GetAccstatz = true
+
+	serverExit := &sync.WaitGroup{}
+
+	serverExit.Add(1)
+	s := pet.RunAccstatzStaticServer(serverExit)
+	defer s.Shutdown(context.TODO())
+
+	exp := NewExporter(opts)
+	if err := exp.Start(); err != nil {
+		t.Fatalf("%v", err)
+	}
+	defer exp.Stop()
+
+	_, err := checkExporterForResult(exp.addr, "gnatsd_accstatz_current_connections")
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
@@ -658,35 +746,22 @@ func TestExporterLeafz(t *testing.T) {
 	}
 	defer exp.Stop()
 
-	_, err := checkExporterForResult(exp.http.Addr().String(), "gnatsd_leafz_conn_in_msgs")
+	_, err := checkExporterForResult(exp.addr, "gnatsd_leafz_conn_in_msgs")
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
 }
 
-func TestExporterReplicator(t *testing.T) {
-	opts := getDefaultExporterTestOptions()
+func TestExporterRoutez(t *testing.T) {
+	opts := getStaticExporterTestOptions()
 	opts.ListenAddress = "localhost"
 	opts.ListenPort = 0
-	opts.GetReplicatorVarz = true
-	opts.NATSServerURL = "http://127.0.0.1:9999"
+	opts.GetRoutez = true
 
-	s1 := pet.RunServerWithPorts(pet.ClientPort, pet.MonitorPort)
-	defer s1.Shutdown()
-
-	s2 := pet.RunServerWithPorts(pet.ClientPort+1, pet.MonitorPort+1)
-	defer s2.Shutdown()
-
-	// Just test with NATS for this, getting protobuf errors with multiple
-	// streaming servers in the same process.
-	r, err := pet.RunTestReplicator(9999, pet.ClientPort, pet.ClientPort+1)
-	if err != nil {
-		t.Fatalf("couldn't start replicator, %s", err)
-	}
-	defer r.Stop()
-
-	// Give the replicator time to setup and connect.
-	time.Sleep(2 * time.Second)
+	serverExit := &sync.WaitGroup{}
+	serverExit.Add(1)
+	s := pet.RunRoutezStaticServer(serverExit)
+	defer s.Shutdown(context.TODO())
 
 	exp := NewExporter(opts)
 	if err := exp.Start(); err != nil {
@@ -694,8 +769,110 @@ func TestExporterReplicator(t *testing.T) {
 	}
 	defer exp.Stop()
 
-	resp, err := checkExporterForResult(exp.http.Addr().String(), "replicator_server_start_time")
+	_, err := checkExporterForResult(exp.addr, "gnatsd_routez_route_pending_bytes")
 	if err != nil {
-		t.Fatalf("%v:\n%s", err, resp)
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestExporterJsz(t *testing.T) {
+	opts := getStaticExporterTestOptions()
+	opts.ListenAddress = "localhost"
+	opts.ListenPort = 0
+	opts.GetJszFilter = "all"
+
+	serverExit := &sync.WaitGroup{}
+
+	serverExit.Add(1)
+	s := pet.RunJszStaticServer(serverExit)
+	defer s.Shutdown(context.TODO())
+
+	exp := NewExporter(opts)
+	if err := exp.Start(); err != nil {
+		t.Fatalf("%v", err)
+	}
+	defer exp.Stop()
+
+	_, err := checkExporterForResult(exp.addr, "jetstream_server_total_streams")
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestExporterJszNoMetaKeys(t *testing.T) {
+	opts := getStaticExporterTestOptions()
+	opts.ListenAddress = "localhost"
+	opts.ListenPort = 0
+	opts.GetJszFilter = "all"
+	opts.JszStreamMetaKeys = ""
+	opts.JszConsumerMetaKeys = ""
+
+	serverExit := &sync.WaitGroup{}
+
+	serverExit.Add(1)
+	s := pet.RunJszStaticServer(serverExit)
+	defer s.Shutdown(context.TODO())
+
+	exp := NewExporter(opts)
+	if err := exp.Start(); err != nil {
+		t.Fatalf("Expected successful start with empty meta keys, got error: %v", err)
+	}
+	defer exp.Stop()
+
+	_, err := checkExporterForResult(exp.addr, "jetstream_server_total_streams")
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestExporterJszWithMetaKeys(t *testing.T) {
+	opts := getStaticExporterTestOptions()
+	opts.ListenAddress = "localhost"
+	opts.ListenPort = 0
+	opts.GetJszFilter = "all"
+	opts.JszStreamMetaKeys = "key1,key2"
+	opts.JszConsumerMetaKeys = "ckey1,ckey2"
+
+	serverExit := &sync.WaitGroup{}
+
+	serverExit.Add(1)
+	s := pet.RunJszStaticServer(serverExit)
+	defer s.Shutdown(context.TODO())
+
+	exp := NewExporter(opts)
+	if err := exp.Start(); err != nil {
+		t.Fatalf("Expected successful start with valid meta keys, got error: %v", err)
+	}
+	defer exp.Stop()
+
+	_, err := checkExporterForResult(exp.addr, "jetstream_server_total_streams")
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestExporterJszInvalidMetaKeys(t *testing.T) {
+	s := pet.RunServer()
+	defer s.Shutdown()
+
+	opts := getDefaultExporterTestOptions()
+	opts.GetJszFilter = "all"
+
+	// Test invalid stream meta key
+	opts.JszStreamMetaKeys = "!!!"
+	opts.JszConsumerMetaKeys = ""
+	exp := NewExporter(opts)
+	if err := exp.Start(); err == nil {
+		exp.Stop()
+		t.Fatalf("Expected error with invalid stream meta key containing only special characters")
+	}
+
+	// Test invalid consumer meta key
+	opts.JszStreamMetaKeys = ""
+	opts.JszConsumerMetaKeys = "!!!"
+	exp = NewExporter(opts)
+	if err := exp.Start(); err == nil {
+		exp.Stop()
+		t.Fatalf("Expected error with invalid consumer meta key containing only special characters")
 	}
 }

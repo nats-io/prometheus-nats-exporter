@@ -1,23 +1,67 @@
-name: Exporter Release
+name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - v[0-9]+.[0-9]+.[0-9]+
+
+permissions: {}
+
+# This would trigger if we ... move a release tag?  Ugh.  Would prefer to flag that as a poisoning error and kill all builds.
+# We'll settle for killing the prior one.
+# This should resolve a Zizmor v1.16+ "concurrency-limits" check.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # goreleaser (inside bake) release assets upload
+      # The images are pushed to DockerHub via static secret, so we don't need packages:write here
+
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v1
-      with:
-        path: src/github.com/nats-io/prometheus-nats-exporter
-    - name: Setup Go
-      uses: actions/setup-go@v1
-      with:
-        go-version: 1.17
-    - name: Release
-      shell: bash --noprofile --norc -x -eo pipefail {0}
-      env:
-        GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
-      run: |
-        curl --location http://git.io/goreleaser | bash
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Setup QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Setup Docker Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Setup Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_CLI_TOKEN }}
+
+      - name: Get Image Tags
+        id: tags
+        run: |
+          version=$(sed 's/^v//' <<< "${GITHUB_REF_NAME}")
+          echo tags="latest,${version}" >> $GITHUB_OUTPUT
+
+      - name: Build and Push
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          TAGS: "${{ steps.tags.outputs.tags }}"
+          REGISTRY: "natsio"
+          SNAPSHOT: "false"
+          GITHUB_RUN_ID: "${{ github.run_id }}"
+        with:
+          source: .
+          files: docker-bake.hcl
+          push: true
+          set: |
+            goreleaser.args.GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}

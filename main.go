@@ -1,4 +1,4 @@
-// Copyright 2017-2018 The NATS Authors
+// Copyright 2017-2023 The NATS Authors
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// prometheus-nats-exporter
 package main
 
 import (
@@ -19,15 +20,17 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nats-io/prometheus-nats-exporter/collector"
 	"github.com/nats-io/prometheus-nats-exporter/exporter"
 )
 
-var version = "0.10.1"
+var (
+	version = "0.0.0"
+)
 
 // parseServerIDAndURL parses the url argument the optional id for the server ID.
 func parseServerIDAndURL(urlArg string) (string, string, error) {
@@ -73,9 +76,10 @@ func updateOptions(debugAndTrace, useSysLog bool, opts *exporter.NATSExporterOpt
 		opts.LogType = collector.RemoteSysLogType
 	}
 
-	metricsSpecified := opts.GetConnz || opts.GetVarz || opts.GetSubz ||
-		opts.GetRoutez || opts.GetGatewayz || opts.GetLeafz || opts.GetStreamingChannelz ||
-		opts.GetStreamingServerz || opts.GetReplicatorVarz || opts.GetJszFilter == ""
+	metricsSpecified := opts.GetConnz || opts.GetVarz || opts.GetSubz || opts.GetHealthz ||
+		opts.GetHealthzJsEnabledOnly || opts.GetHealthzJsServerOnly ||
+		opts.GetRoutez || opts.GetGatewayz || opts.GetAccstatz || opts.GetAccountz || opts.GetLeafz ||
+		opts.GetJszFilter == ""
 	if !metricsSpecified {
 		// No logger setup yet, so use fmt
 		fmt.Printf("No metrics specified.  Defaulting to varz.\n")
@@ -88,6 +92,10 @@ func main() {
 	var debugAndTrace bool
 	var retryInterval int
 	var printVersion bool
+
+	// Setup the interrupt handler to gracefully exit.
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGINT, syscall.SIGTERM)
 
 	opts := exporter.GetDefaultExporterOptions()
 
@@ -110,15 +118,25 @@ func main() {
 	flag.BoolVar(&opts.Trace, "V", false, "Enable trace log level.")
 	flag.BoolVar(&debugAndTrace, "DV", false, "Enable debug and trace log levels.")
 	flag.BoolVar(&opts.GetConnz, "connz", false, "Get connection metrics.")
-	flag.BoolVar(&opts.GetReplicatorVarz, "replicatorVarz", false, "Get replicator general metrics.")
+	flag.BoolVar(&opts.GetConnzDetailed, "connz_detailed", false,
+		"Get detailed connection metrics for each client. Enables flag `connz` implicitly.")
+	flag.BoolVar(&opts.GetHealthz, "healthz", false, "Get health metrics.")
+	flag.BoolVar(&opts.GetHealthzJsEnabledOnly, "healthz_js_enabled_only", false,
+		"Get health metrics with js-enabled-only=true.")
+	flag.BoolVar(&opts.GetHealthzJsServerOnly, "healthz_js_server_only", false,
+		"Get health metrics with js-server-only=true.")
 	flag.BoolVar(&opts.GetGatewayz, "gatewayz", false, "Get gateway metrics.")
+	flag.BoolVar(&opts.GetAccstatz, "accstatz", false, "Get accstatz metrics.")
+	flag.BoolVar(&opts.GetAccountz, "accountz", false, "Get account details metrics.")
 	flag.BoolVar(&opts.GetLeafz, "leafz", false, "Get leaf metrics.")
 	flag.BoolVar(&opts.GetRoutez, "routez", false, "Get route metrics.")
 	flag.BoolVar(&opts.GetSubz, "subz", false, "Get subscription metrics.")
-	flag.BoolVar(&opts.GetStreamingChannelz, "channelz", false, "Get streaming channel metrics.")
-	flag.BoolVar(&opts.GetStreamingServerz, "serverz", false, "Get streaming server metrics.")
 	flag.BoolVar(&opts.GetVarz, "varz", false, "Get general metrics.")
 	flag.StringVar(&opts.GetJszFilter, "jsz", "", "Select JetStream metrics to filter (e.g streams, accounts, consumers)")
+	flag.StringVar(&opts.JszStreamMetaKeys, "jsz_stream_meta_keys", "",
+		"Select JetStream stream metadata to output (comma separated)")
+	flag.StringVar(&opts.JszConsumerMetaKeys, "jsz_consumer_meta_keys", "",
+		"Select JetStream consumer metadata to output (comma separated)")
 	flag.StringVar(&opts.CertFile, "tlscert", "", "Server certificate file (Enables HTTPS).")
 	flag.StringVar(&opts.KeyFile, "tlskey", "", "Private key for server certificate (used with HTTPS).")
 	flag.StringVar(&opts.CaFile, "tlscacert", "", "Client certificate CA for verification (used with HTTPS).")
@@ -126,6 +144,7 @@ func main() {
 	flag.StringVar(&opts.HTTPPassword, "http_pass", "", "Set the password for HTTP scrapes. NATS bcrypt supported.")
 	flag.StringVar(&opts.Prefix, "prefix", "", "Replace the default prefix for all the metrics.")
 	flag.BoolVar(&opts.UseInternalServerID, "use_internal_server_id", false, "Enables using ServerID from /varz")
+	flag.BoolVar(&opts.UseServerName, "use_internal_server_name", false, "Enables using ServerName from /varz")
 	flag.Parse()
 
 	opts.RetryInterval = time.Duration(retryInterval) * time.Second
@@ -154,14 +173,24 @@ necessary.`)
 	// Create an instance of the NATS exporter.
 	exp := exporter.NewExporter(opts)
 
-	if len(args) == 1 && opts.UseInternalServerID {
+	switch {
+	case len(args) == 1 && opts.UseInternalServerID:
 		// Pick the server id from the /varz endpoint info.
 		url := flag.Args()[0]
 		id := collector.GetServerIDFromVarz(url, opts.RetryInterval)
 		if err := exp.AddServer(id, url); err != nil {
 			collector.Fatalf("Unable to setup server in exporter: %s, %s: %v", id, url, err)
 		}
-	} else {
+
+	case len(args) == 1 && opts.UseServerName:
+		// Pick the server name from the /varz endpoint info.
+		url := flag.Args()[0]
+		id := collector.GetServerNameFromVarz(url, opts.RetryInterval)
+		if err := exp.AddServer(id, url); err != nil {
+			collector.Fatalf("Unable to setup server in exporter: %s, %s: %v", id, url, err)
+		}
+
+	default:
 		// For each URL specified, add the NATS server with the optional ID.
 		for _, arg := range args {
 			// This should make the http request to get the server id
@@ -182,14 +211,6 @@ necessary.`)
 		collector.Fatalf("error starting the exporter: %v\n", err)
 	}
 
-	// Setup the interrupt handler to gracefully exit.
-	c := make(chan os.Signal, 1)
-	signal.Notify(c, os.Interrupt)
-	go func() {
-		<-c
-		exp.Stop()
-		os.Exit(0)
-	}()
-
-	runtime.Goexit()
+	<-c
+	exp.Stop()
 }

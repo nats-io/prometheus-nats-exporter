@@ -1,4 +1,4 @@
-// Copyright 2017-2019 The NATS Authors
+// Copyright 2017-2023 The NATS Authors
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
 // You may obtain a copy of the License at
@@ -16,8 +16,8 @@
 package test
 
 import (
+	"errors"
 	"fmt"
-	"io/ioutil"
 	"net"
 	"net/http"
 	"os"
@@ -31,10 +31,6 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	natsserver "github.com/nats-io/nats-server/v2/test"
 	"github.com/nats-io/nats.go"
-
-	rconf "github.com/nats-io/nats-replicator/server/conf"
-	rcore "github.com/nats-io/nats-replicator/server/core"
-	nss "github.com/nats-io/nats-streaming-server/server"
 )
 
 // ClientPort is the default port for clients to connect
@@ -51,17 +47,33 @@ func RunServer() *server.Server {
 	return RunServerWithPorts(ClientPort, MonitorPort)
 }
 
-// RunStreamingServer runs the STAN server in a go routine.
-func RunStreamingServer() *nss.StanServer {
-	return RunStreamingServerWithPorts(nss.DefaultClusterID, ClientPort, MonitorPort)
+// RunServerWithName runs the NATS server in a go routine
+func RunServerWithName(name string) *server.Server {
+	return RunServerWithPortsAndName(ClientPort, MonitorPort, name)
 }
 
 // RunGatewayzStaticServer starts an http server with static content
 func RunGatewayzStaticServer(wg *sync.WaitGroup) *http.Server {
-	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort)}
-	http.Handle("/gatewayz", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/gatewayz", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, GatewayzTestResponse())
-	}))
+	})
+	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
+
+	go func() {
+		defer wg.Done()
+		srv.ListenAndServe()
+	}()
+	return srv
+}
+
+// RunAccstatzStaticServer starts an http server with static content
+func RunAccstatzStaticServer(wg *sync.WaitGroup) *http.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/accstatz", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, AccstatzTestResponse())
+	})
+	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
 
 	go func() {
 		defer wg.Done()
@@ -72,10 +84,11 @@ func RunGatewayzStaticServer(wg *sync.WaitGroup) *http.Server {
 
 // RunLeafzStaticServer runs a leafz static server.
 func RunLeafzStaticServer(wg *sync.WaitGroup) *http.Server {
-	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort)}
-	http.Handle("/leafz", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/leafz", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, leafzTestResponse())
-	}))
+	})
+	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
 
 	go func() {
 		defer wg.Done()
@@ -84,30 +97,47 @@ func RunLeafzStaticServer(wg *sync.WaitGroup) *http.Server {
 	return srv
 }
 
-// RunStreamingServerWithPorts runs the STAN server in a go routine allowing
-// the clusterID and ports to be specified..
-func RunStreamingServerWithPorts(clusterID string, port, monitorPort int) *nss.StanServer {
-	resetPreviousHTTPConnections()
+// RunRoutezStaticServer runs a routez static server.
+func RunRoutezStaticServer(wg *sync.WaitGroup) *http.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/routez", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, RoutezTestResponse())
+	})
+	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
 
-	sopts := nss.GetDefaultOptions()
-	sopts.ID = clusterID
-
-	nopts := nss.DefaultNatsServerOptions
-	nopts.NoLog = true
-	nopts.NoSigs = true
-	nopts.Host = "127.0.0.1"
-	nopts.Port = port
-	nopts.HTTPHost = "127.0.0.1"
-	nopts.HTTPPort = monitorPort
-	s, err := nss.RunServerWithOpts(sopts, &nopts)
-	if err != nil {
-		panic(err)
-	}
-	return s
+	go func() {
+		defer wg.Done()
+		srv.ListenAndServe()
+	}()
+	return srv
 }
 
-// RunServerWithPorts runs the NATS server with a monitor port in a go routine
-func RunServerWithPorts(cport, mport int) *server.Server {
+// RunJszStaticServer runs a jsz static server.
+func RunJszStaticServer(wg *sync.WaitGroup) *http.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/jsz", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, JszTestResponse())
+	})
+	// JSZ collector also needs varz endpoint
+	mux.HandleFunc("/varz", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{
+			"server_id": "SERVER_ID",
+			"server_name": "test-server",
+			"version": "2.10.0",
+			"cluster": {"name": "test-cluster"}
+		}`)
+	})
+	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
+
+	go func() {
+		defer wg.Done()
+		srv.ListenAndServe()
+	}()
+	return srv
+}
+
+// RunServerWithPortsAndName runs the NATS server with a monitor port and a name in a go routine
+func RunServerWithPortsAndName(cport, mport int, serverName string) *server.Server {
 	var enableLogging bool
 
 	resetPreviousHTTPConnections()
@@ -117,17 +147,18 @@ func RunServerWithPorts(cport, mport int) *server.Server {
 	// enableLogging = true
 
 	opts := &server.Options{
-		Host:     "127.0.0.1",
-		Port:     cport,
-		HTTPHost: "127.0.0.1",
-		HTTPPort: mport,
-		NoLog:    !enableLogging,
-		NoSigs:   true,
+		ServerName: serverName,
+		Host:       "127.0.0.1",
+		Port:       cport,
+		HTTPHost:   "127.0.0.1",
+		HTTPPort:   mport,
+		NoLog:      !enableLogging,
+		NoSigs:     true,
 	}
 
-	s := server.New(opts)
-	if s == nil {
-		panic("No NATS Server object returned.")
+	s, err := server.NewServer(opts)
+	if err != nil {
+		panic(fmt.Sprintf("No NATS Server object returned (%v)", err))
 	}
 
 	if enableLogging {
@@ -168,20 +199,44 @@ func RunServerWithPorts(cport, mport int) *server.Server {
 	panic("Unable to start NATS Server in Go Routine")
 }
 
+// RunServerWithPorts runs the NATS server with a monitor port in a go routine
+func RunServerWithPorts(cport, mport int) *server.Server {
+	return RunServerWithPortsAndName(cport, mport, "")
+}
+
 var tempRoot = filepath.Join(os.TempDir(), "exporter")
 
 // RunJetStreamServerWithPorts starts a JetStream server.
-func RunJetStreamServerWithPorts(port, monitorPort int, domain string) *server.Server {
+func RunJetStreamServerWithPorts(port, monitorPort int, domain string) (*server.Server, error) {
 	opts := natsserver.DefaultTestOptions
 	opts.Port = port
 	opts.JetStream = true
 	opts.JetStreamDomain = domain
-	tdir, _ := ioutil.TempDir(tempRoot, "js-storedir-")
-	opts.StoreDir = filepath.Dir(tdir)
+
+	if _, err := os.Stat(tempRoot); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if err := os.MkdirAll(tempRoot, 0o755); err != nil {
+				return nil, err
+			}
+		} else {
+			return nil, err
+		}
+	}
+
+	tdir, err := os.MkdirTemp(tempRoot, "js-storedir-")
+	if err != nil {
+		return nil, err
+	}
+
+	opts.StoreDir, err = filepath.Abs(tdir)
+	if err != nil {
+		return nil, err
+	}
+
 	opts.HTTPHost = "127.0.0.1"
 	opts.HTTPPort = monitorPort
 
-	return natsserver.RunServer(&opts)
+	return natsserver.RunServer(&opts), nil
 }
 
 func resetPreviousHTTPConnections() {
@@ -196,7 +251,7 @@ func CreateClientConnSubscribeAndPublish(t *testing.T) *nats.Conn {
 	}
 
 	ch := make(chan bool)
-	if _, err = nc.Subscribe("foo", func(m *nats.Msg) { ch <- true }); err != nil {
+	if _, err = nc.Subscribe("foo", func(_ *nats.Msg) { ch <- true }); err != nil {
 		t.Fatalf("unable to subscribe: %v", err)
 	}
 	if err := nc.Publish("foo", []byte("Hello")); err != nil {
@@ -208,56 +263,4 @@ func CreateClientConnSubscribeAndPublish(t *testing.T) *nats.Conn {
 	// Wait for message
 	<-ch
 	return nc
-}
-
-// RunTestReplicator starts an instance of the replicator
-func RunTestReplicator(monitorPort, natsServerPort1, natsServerPort2 int) (*rcore.NATSReplicator, error) {
-	config := rconf.DefaultConfig()
-	config.Logging.Debug = false
-	config.Logging.Trace = false
-	config.Logging.Colors = false
-	config.Monitoring = rconf.HTTPConfig{
-		HTTPPort: monitorPort,
-	}
-
-	config.NATS = []rconf.NATSConfig{
-		{
-			Name:           "nats",
-			Servers:        []string{fmt.Sprintf("127.0.0.1:%d", natsServerPort1)},
-			ConnectTimeout: 2000,
-			ReconnectWait:  2000,
-			MaxReconnects:  5,
-		},
-		{
-			Name:           "nats2",
-			Servers:        []string{fmt.Sprintf("127.0.0.1:%d", natsServerPort2)},
-			ConnectTimeout: 2000,
-			ReconnectWait:  2000,
-			MaxReconnects:  5,
-		},
-	}
-
-	config.Connect = []rconf.ConnectorConfig{
-		{
-			Type:               "NatsToNats",
-			IncomingConnection: "nats",
-			OutgoingConnection: "nats2",
-			IncomingSubject:    "bar",
-			OutgoingSubject:    "bar.out",
-		},
-	}
-
-	rep := rcore.NewNATSReplicator()
-	err := rep.InitializeFromConfig(config)
-	if err != nil {
-		rep.Stop()
-		return nil, err
-	}
-	err = rep.Start()
-	if err != nil {
-		rep.Stop()
-		return nil, err
-	}
-
-	return rep, nil
 }
