@@ -700,7 +700,7 @@
             "type": "prometheus",
             "uid": "${DS__NATS-PROMETHEUS}"
           },
-          "expr": "sum(jetstream_stream_total_bytes{server_id=~"$server",stream_name=~"$stream"}) by (stream_name)",
+          "expr": "sum(jetstream_stream_total_bytes{server_id=~\"$server\",stream_name=~\"$stream\"}) by (stream_name)",
           "interval": "",
           "legendFormat": "{{stream_name}}",
           "refId": "A"
@@ -796,7 +796,7 @@
             "type": "prometheus",
             "uid": "${DS__NATS-PROMETHEUS}"
           },
-          "expr": "sum(jetstream_stream_total_messages{server_id=~"$server",stream_name=~"$stream"}) by (stream_name)",
+          "expr": "sum(jetstream_stream_total_messages{server_id=~\"$server\",stream_name=~\"$stream\"}) by (stream_name)",
           "interval": "",
           "legendFormat": "{{stream_name}}",
           "refId": "A"
