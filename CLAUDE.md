@@ -33,17 +33,17 @@ go test -v -race -count=1 -parallel=1 ./collector/... -run TestName
 ```bash
 ./prometheus-nats-exporter -varz "http://localhost:8222"
 ./prometheus-nats-exporter -varz -connz -routez "http://localhost:8222"
-./prometheus-nats-exporter -jsz all "http://localhost:8222"
+./prometheus-nats-exporter -jsz all "http://localhost:8222"    # also enables varz, see below
 # Serves http://0.0.0.0:7777/metrics by default (-port, -addr, -path)
 ```
 
-- With no metric flags, the exporter defaults to `-varz` only (not "nothing").
+- **Known bug in the "default to `-varz`" logic** (`updateOptions` in `main.go`): the `metricsSpecified` check includes `opts.GetJszFilter == ""`, which inverts it. With **no** metric flags, nothing is enabled and startup fails with `no Collectors specified`. With **only** `-jsz <value>`, varz is enabled too, and it prints a misleading `No metrics specified` message.
 - **Server ID** (the `server_id` label), from the positional URL argument:
   - `http://host:8222` → ID is `scheme://host` (default)
   - `myid,http://host:8222` → explicit ID
   - single URL + `-use_internal_server_id` / `-use_internal_server_name` → fetched from `/varz`, retrying every `-ri` seconds (default 30) until the server answers
 - Several URLs are accepted but print a warning; one exporter per server is the supported model.
-- Scrape endpoint: HTTPS via `-tlscert`/`-tlskey` (`-tlscacert` adds client cert verification); basic auth via `-http_user`/`-http_pass` (bcrypt hashes accepted).
+- Scrape endpoint: HTTPS via `-tlscert`/`-tlskey`; basic auth via `-http_user`/`-http_pass` (bcrypt hashes accepted). `-tlscacert` does **not** enable client cert verification: `generateTLSConfig` loads it into `ClientCAs` but hard-codes `ClientAuth: tls.NoClientCert`, so client certs are never requested.
 - Logging: stdout by default; `-l` file, `-s` syslog, `-r` remote syslog; `-D`/`-V`/`-DV` for debug/trace.
 
 ## Architecture
@@ -63,7 +63,7 @@ go test -v -race -count=1 -parallel=1 ./collector/... -run TestName
 - **`healthz.go` dual-metric pattern**: `healthz_status` is 0=ok / 1=not ok and is only emitted when the HTTP call succeeded; `healthz_status_value` is always emitted, with **inverted** polarity (1=ok) and a `value` label holding the server's status string or `unreachable`. Both are intentional; preserve them when modifying.
 - Polling is synchronous inside `Collect()`: every Prometheus scrape makes live HTTP requests to NATS, and nothing is cached. Collectors embed `sync.Mutex` and lock for the whole collection.
 - HTTP timeouts are **not** configurable: `jsz` uses a hard-coded 5s client; every other collector uses `http.DefaultClient`, which has no timeout.
-- All metrics are gauges, including counter-like values.
+- Metric types: reflection-based metrics are always gauges, even counter-like `varz` fields such as `in_msgs`. Hand-written collectors pick types per metric. Notably, in `connz`, `in_bytes`/`out_bytes`/`in_msgs`/`out_msgs` (per-connection and totals) are **counters**, and per-connection `start`/`last_activity`/`uptime` are untyped. Check the `prometheus.*Value` passed to `MustNewConstMetric` before assuming a type.
 
 **`test/`** — test helpers: embedded NATS servers (`RunServer`, `RunJetStreamServerWithPorts`, …) and **static fixture servers** serving canned JSON from `test/data.go` (`RunJszStaticServer`, `RunGatewayzStaticServer`, `RunAccstatzStaticServer`, `RunLeafzStaticServer`, `RunRoutezStaticServer`). For endpoints whose output is hard to produce from an embedded server, add a static fixture instead of coercing embedded NATS into the right shape.
 
