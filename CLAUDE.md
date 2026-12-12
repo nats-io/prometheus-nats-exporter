@@ -140,7 +140,7 @@ JetStream metrics (`-jsz` flag) support filtering:
 - All metrics are implemented as gauges (set on each scrape)
 - The exporter is designed to run alongside each NATS server (1:1 mapping recommended)
 - Server response keys are tracked to detect when NATS server metrics change
-- HTTP client has configurable timeout for polling NATS endpoints
+- HTTP client: `NATSExporter.Start` builds one `collector.NewHTTPClient()` (5s timeout per request, not configurable; proxy settings from the environment; its own keep-alive pool) and passes it to every collector with `collector.WithHTTPClient`. Without that option, `NewCollector`, `NewJszCollector` and `GetServer{ID,Name}FromVarz` each build their own, which `main.go`'s server-ID lookup relies on. Don't hard-code a client in a collector or use `http.DefaultClient`.
 
 ## Release & distribution
 
