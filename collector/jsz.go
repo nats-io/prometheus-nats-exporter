@@ -78,6 +78,8 @@ type jszCollector struct {
 	// metadata keys to extract
 	streamMetaKeys   []string
 	consumerMetaKeys []string
+
+	loggedDuplicateSources map[string]struct{}
 }
 
 func isJszEndpoint(system string) bool {
@@ -121,8 +123,6 @@ func newJszCollector(
 	sourceLabels = append(sourceLabels, "source_name")
 	sourceLabels = append(sourceLabels, "source_api")
 	sourceLabels = append(sourceLabels, "source_deliver")
-	// A stream may source the same origin several times with different filters; without the
-	// filter those series collide and the whole scrape fails.
 	sourceLabels = append(sourceLabels, "source_filter")
 
 	mirrorLabels := append([]string{}, streamLabels...)
@@ -546,16 +546,16 @@ func (nc *jszCollector) Collect(ch chan<- prometheus.Metric) {
 				}
 
 				// Now with the sources.
+				sourceCount := countSourceLabelValues(stream.Sources)
 				for _, source := range stream.Sources {
-					sourceName := source.Name
-					var sourceAPI, sourceDeliver string
-					if source.External != nil {
-						sourceAPI = source.External.ApiPrefix
-						sourceDeliver = source.External.DeliverPrefix
+					sourceValues := sourceLabelValues(source)
+					// Skip all sources with these labels, not just the repeats: the server
+					// lists sources in map order, so a kept series would flip between them.
+					if sourceCount[sourceValues] > 1 {
+						nc.noticeDuplicateSource(serverID, accountName, streamName, sourceValues)
+						continue
 					}
-					sourceFilter := sourceFilterLabel(source)
-					labelValues := append(append([]string{}, streamLabelValues...),
-						sourceName, sourceAPI, sourceDeliver, sourceFilter)
+					labelValues := append(append([]string{}, streamLabelValues...), sourceValues[:]...)
 					sourceMetric := func(key *prometheus.Desc, value float64) prometheus.Metric {
 						return prometheus.MustNewConstMetric(key, prometheus.GaugeValue, value, labelValues...)
 					}
@@ -637,16 +637,57 @@ func (nc *jszCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-// sourceFilterLabel identifies which part of the origin stream a source reads: its filter
-// subject, or the source subjects of its subject transforms joined by ",". Empty when the
-// source reads the whole origin.
-func sourceFilterLabel(source *nats.StreamSourceInfo) string {
-	if source.FilterSubject != "" {
+// sourceLabelValues returns source_name, source_api, source_deliver and source_filter.
+func sourceLabelValues(source *nats.StreamSourceInfo) [4]string {
+	var api, deliver string
+	if source.External != nil {
+		api, deliver = source.External.ApiPrefix, source.External.DeliverPrefix
+	}
+	return [4]string{source.Name, api, deliver, sourceFilter(source)}
+}
+
+func countSourceLabelValues(sources []*nats.StreamSourceInfo) map[[4]string]int {
+	count := make(map[[4]string]int, len(sources))
+	for _, source := range sources {
+		count[sourceLabelValues(source)]++
+	}
+	return count
+}
+
+// sourceFilter is the source's filter subject, or its subject transforms as
+// "evt.a -> x.a, evt.b". It isn't always unique: Collect skips sources left with the
+// same labels.
+func sourceFilter(source *nats.StreamSourceInfo) string {
+	if len(source.SubjectTransforms) == 0 {
 		return source.FilterSubject
 	}
-	srcs := make([]string, 0, len(source.SubjectTransforms))
+	parts := make([]string, 0, len(source.SubjectTransforms))
 	for _, tr := range source.SubjectTransforms {
-		srcs = append(srcs, tr.Source)
+		part := tr.Source
+		if part == "" {
+			part = ">"
+		}
+		if tr.Destination != "" {
+			part += " -> " + tr.Destination
+		}
+		parts = append(parts, part)
 	}
-	return strings.Join(srcs, ",")
+	return strings.Join(parts, ", ")
+}
+
+// noticeDuplicateSource logs a skipped source once instead of on every scrape.
+func (nc *jszCollector) noticeDuplicateSource(serverID, account, stream string, values [4]string) {
+	key := strings.Join(append([]string{serverID, account, stream}, values[:]...), "\x00")
+	nc.Lock()
+	defer nc.Unlock()
+	if _, ok := nc.loggedDuplicateSources[key]; ok {
+		return
+	}
+	if nc.loggedDuplicateSources == nil {
+		nc.loggedDuplicateSources = make(map[string]struct{})
+	}
+	nc.loggedDuplicateSources[key] = struct{}{}
+	Noticef("jsz: skipping sources of stream %q in account %q that share the labels "+
+		"source_name=%q source_api=%q source_deliver=%q source_filter=%q",
+		stream, account, values[0], values[1], values[2], values[3])
 }
