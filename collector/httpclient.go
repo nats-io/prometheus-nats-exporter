@@ -21,8 +21,11 @@ import (
 const (
 	// defaultHTTPTimeout bounds each request to the NATS monitoring
 	// endpoint, including dialing and any TLS handshake. Prometheus runs
-	// collectors in parallel and its default scrape_timeout is 10s, so one
-	// stuck endpoint has to fail well inside that, or the whole scrape fails.
+	// collectors in parallel and waits for all of them, and its default
+	// scrape_timeout is 10s, so one request that never returns would fail
+	// the whole scrape. The limit is per request, not per collector: jsz
+	// makes two requests in a row and accountz one per account, so a server
+	// that stalls part-way through can hold them longer.
 	defaultHTTPTimeout = 5 * time.Second
 
 	// idleConnTimeout closes pooled connections that nobody reused.
