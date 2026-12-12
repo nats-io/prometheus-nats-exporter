@@ -36,9 +36,9 @@ type gatewayzCollector struct {
 	inboundGateways  *gateway
 }
 
-func newGatewayzCollector(system, endpoint string, servers []*CollectedServer) prometheus.Collector {
+func newGatewayzCollector(system, endpoint string, servers []*CollectedServer, hc *http.Client) prometheus.Collector {
 	nc := &gatewayzCollector{
-		httpClient:       http.DefaultClient,
+		httpClient:       hc,
 		outboundGateways: newGateway(system, endpoint, "outbound_gateway"),
 		inboundGateways:  newGateway(system, endpoint, "inbound_gateway"),
 	}

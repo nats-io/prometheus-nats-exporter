@@ -39,8 +39,8 @@ type leafzCollector struct {
 }
 
 // newLeafzCollector creates a new instance of a leafzCollector.
-func newLeafzCollector(system, endpoint string, servers []*CollectedServer) prometheus.Collector {
-	nc := &leafzCollector{httpClient: http.DefaultClient}
+func newLeafzCollector(system, endpoint string, servers []*CollectedServer, hc *http.Client) prometheus.Collector {
+	nc := &leafzCollector{httpClient: hc}
 	nc.leafNodesTotal = prometheus.NewDesc(
 		prometheus.BuildFQName(system, endpoint, "conn_nodes_total"),
 		"nodes_total",

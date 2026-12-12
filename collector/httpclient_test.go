@@ -14,7 +14,13 @@
 package collector
 
 import (
+	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -66,4 +72,107 @@ func TestHTTPClientFrom(t *testing.T) {
 			}
 		})
 	}
+}
+
+// recordingTransport records the path of every request. With an empty body
+// it fails every request, which collectors treat as an unreachable server,
+// so nothing touches the network. Otherwise it answers 200 with body.
+type recordingTransport struct {
+	body  string
+	mu    sync.Mutex
+	paths []string
+}
+
+func (rt *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rt.mu.Lock()
+	rt.paths = append(rt.paths, req.URL.Path)
+	rt.mu.Unlock()
+	if rt.body == "" {
+		return nil, errors.New("recordingTransport: request not sent")
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(rt.body)),
+		Request:    req,
+	}, nil
+}
+
+func (rt *recordingTransport) recorded() []string {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return slices.Clone(rt.paths)
+}
+
+func TestCollectorsUseInjectedHTTPClient(t *testing.T) {
+	cases := []struct {
+		system, endpoint, wantPath string
+	}{
+		{CoreSystem, "varz", "/varz"},
+		{CoreSystem, "subsz", "/subsz"},
+		{CoreSystem, "connz", "/connz"},
+		{CoreSystem, "connz_detailed", "/connz"},
+		{CoreSystem, "healthz", "/healthz"},
+		{CoreSystem, "healthz_js_enabled_only", "/healthz"},
+		{CoreSystem, "healthz_js_server_only", "/healthz"},
+		{CoreSystem, "gatewayz", "/gatewayz"},
+		{CoreSystem, "accstatz", "/accstatz"},
+		{CoreSystem, "accountz", "/accountz"},
+		{CoreSystem, "leafz", "/leafz"},
+		{CoreSystem, "routez", "/routez"},
+		{JetStreamSystem, "all", "/jsz"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.system+"_"+tc.endpoint, func(t *testing.T) {
+			rt := &recordingTransport{}
+			servers := []*CollectedServer{{ID: "id", URL: "http://nats.invalid:8222"}}
+			coll := NewCollector(tc.system, tc.endpoint, "", servers,
+				WithHTTPClient(&http.Client{Transport: rt}))
+			if _, err := collectorSamples(coll, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := rt.recorded(); !slices.Contains(got, tc.wantPath) {
+				t.Fatalf("requests through the injected client = %v, want one to %s", got, tc.wantPath)
+			}
+		})
+	}
+}
+
+func TestJszCollectorUsesInjectedHTTPClient(t *testing.T) {
+	rt := &recordingTransport{}
+	servers := []*CollectedServer{{ID: "id", URL: "http://nats.invalid:8222"}}
+	coll := NewJszCollector("all", "", servers, nil, nil, WithHTTPClient(&http.Client{Transport: rt}))
+	if _, err := collectorSamples(coll, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.recorded(); !slices.Contains(got, "/jsz") {
+		t.Fatalf("requests through the injected client = %v, want one to /jsz", got)
+	}
+}
+
+// A server that accepts the connection but never answers must not hang the
+// scrape: the client times out and healthz reports the server unreachable.
+func TestHealthzReportsUnreachableWhenServerHangs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done() // never answer; return once the client gives up
+	}))
+	t.Cleanup(srv.Close)
+
+	hc := NewHTTPClient()
+	hc.Timeout = 200 * time.Millisecond
+	servers := []*CollectedServer{{ID: "id", URL: srv.URL}}
+	coll := NewCollector(CoreSystem, "healthz", "", servers, WithHTTPClient(hc))
+
+	start := time.Now()
+	samples, err := collectorSamples(coll, []string{"gnatsd_healthz_status", "gnatsd_healthz_status_value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Collect took %v; the client timeout did not bound it", elapsed)
+	}
+	if got := samples["gnatsd_healthz_status"]; len(got) != 0 {
+		t.Fatalf("gnatsd_healthz_status emitted for an unreachable server: %v", got)
+	}
+	assertMetricSample(t, samples, "gnatsd_healthz_status_value", map[string]string{"value": "unreachable"}, 0)
 }

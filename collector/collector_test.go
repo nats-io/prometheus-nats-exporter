@@ -225,7 +225,12 @@ func collectMetricSamples(
 	metricNames []string,
 ) (map[string][]metricSample, error) {
 	servers := []*CollectedServer{{ID: "id", URL: url}}
-	coll := NewCollector(system, endpoint, prefix, servers)
+	return collectorSamples(NewCollector(system, endpoint, prefix, servers), metricNames)
+}
+
+// collectorSamples runs Collect on coll once and returns the samples of the
+// named metrics, keyed by metric name.
+func collectorSamples(coll prometheus.Collector, metricNames []string) (map[string][]metricSample, error) {
 	wanted := make(map[string]struct{}, len(metricNames))
 	for _, metricName := range metricNames {
 		wanted[metricName] = struct{}{}

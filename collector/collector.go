@@ -428,10 +428,7 @@ func mapKeys(input map[string]any, prefix string) map[string]struct{} {
 	return keys
 }
 
-func newNatsCollector(system, endpoint string, servers []*CollectedServer) prometheus.Collector {
-	// TODO:  Potentially add TLS config in the transport.
-	tr := &http.Transport{}
-	hc := &http.Client{Transport: tr}
+func newNatsCollector(system, endpoint string, servers []*CollectedServer, hc *http.Client) prometheus.Collector {
 	nc := &NATSCollector{
 		httpClient: hc,
 		system:     system,
@@ -469,39 +466,44 @@ func boolToFloat(b bool) float64 {
 
 // NewCollector creates a new NATS Collector from a list of monitoring URLs.
 // Each URL should be to a specific endpoint (e.g. varz, connz, healthz, subsz, or routez)
-func NewCollector(system, endpoint, prefix string, servers []*CollectedServer) prometheus.Collector {
+// Options such as WithHTTPClient configure how the endpoint is polled.
+func NewCollector(system, endpoint, prefix string, servers []*CollectedServer, opts ...Option) prometheus.Collector {
+	hc := httpClientFrom(opts)
 	if isHealthzEndpoint(system, endpoint) {
-		return newHealthzCollector(getSystem(system, prefix), endpoint, servers)
+		return newHealthzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isConnzEndpoint(system, endpoint) {
-		return newConnzCollector(getSystem(system, prefix), endpoint, servers)
+		return newConnzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isGatewayzEndpoint(system, endpoint) {
-		return newGatewayzCollector(getSystem(system, prefix), endpoint, servers)
+		return newGatewayzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isAccstatzEndpoint(system, endpoint) {
-		return newAccstatzCollector(getSystem(system, prefix), endpoint, servers)
+		return newAccstatzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isAccountzEndpoint(system, endpoint) {
-		return newAccountzCollector(getSystem(system, prefix), endpoint, servers)
+		return newAccountzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isLeafzEndpoint(system, endpoint) {
-		return newLeafzCollector(getSystem(system, prefix), endpoint, servers)
+		return newLeafzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isRoutezEndpoint(system, endpoint) {
-		return newRoutezCollector(getSystem(system, prefix), endpoint, servers)
+		return newRoutezCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isJszEndpoint(system) {
-		return newJszCollector(getSystem(system, prefix), endpoint, servers, []string{}, []string{})
+		return newJszCollector(getSystem(system, prefix), endpoint, servers, []string{}, []string{}, hc)
 	}
-	return newNatsCollector(getSystem(system, prefix), endpoint, servers)
+	return newNatsCollector(getSystem(system, prefix), endpoint, servers, hc)
 }
 
 // NewJszCollector creates a new NATS JetStream Collector.
+// Options such as WithHTTPClient configure how the endpoint is polled.
 func NewJszCollector(
 	endpoint, prefix string,
 	servers []*CollectedServer,
 	streamMetaKeys, consumerMetaKeys []string,
+	opts ...Option,
 ) prometheus.Collector {
-	return newJszCollector(getSystem(JetStreamSystem, prefix), endpoint, servers, streamMetaKeys, consumerMetaKeys)
+	return newJszCollector(getSystem(JetStreamSystem, prefix), endpoint, servers,
+		streamMetaKeys, consumerMetaKeys, httpClientFrom(opts))
 }
