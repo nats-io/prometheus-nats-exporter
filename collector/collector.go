@@ -122,22 +122,24 @@ func getMetricURL(httpClient *http.Client, url string, response interface{}) err
 }
 
 // GetServerIDFromVarz gets the server ID from the server.
-func GetServerIDFromVarz(endpoint string, retryInterval time.Duration) string {
-	return getServerKeyFromVarz(endpoint, retryInterval, "server_id")
+// Options such as WithHTTPClient configure how /varz is polled.
+func GetServerIDFromVarz(endpoint string, retryInterval time.Duration, opts ...Option) string {
+	return getServerKeyFromVarz(endpoint, retryInterval, "server_id", httpClientFrom(opts))
 }
 
 // GetServerNameFromVarz gets the server name from the server.
-func GetServerNameFromVarz(endpoint string, retryInterval time.Duration) string {
-	return getServerKeyFromVarz(endpoint, retryInterval, "server_name")
+// Options such as WithHTTPClient configure how /varz is polled.
+func GetServerNameFromVarz(endpoint string, retryInterval time.Duration, opts ...Option) string {
+	return getServerKeyFromVarz(endpoint, retryInterval, "server_name", httpClientFrom(opts))
 }
 
-func getServerKeyFromVarz(endpoint string, retryInterval time.Duration, key string) string {
+func getServerKeyFromVarz(endpoint string, retryInterval time.Duration, key string, hc *http.Client) string {
 	// Retry periodically until available, in case it never starts
 	// then a liveness check against the NATS Server itself should
 	// detect that an restart the server, in terms of the exporter
 	// we just wait for it to eventually be available.
 	getServerVarzValue := func() (string, error) {
-		resp, err := http.DefaultClient.Get(endpoint + "/varz")
+		resp, err := hc.Get(endpoint + "/varz")
 		if err != nil {
 			return "", err
 		}
