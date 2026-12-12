@@ -554,15 +554,10 @@ func (nc *jszCollector) Collect(ch chan<- prometheus.Metric) {
 						sourceDeliver = source.External.DeliverPrefix
 					}
 					sourceFilter := sourceFilterLabel(source)
+					labelValues := append(append([]string{}, streamLabelValues...),
+						sourceName, sourceAPI, sourceDeliver, sourceFilter)
 					sourceMetric := func(key *prometheus.Desc, value float64) prometheus.Metric {
-						return prometheus.MustNewConstMetric(key, prometheus.GaugeValue, value,
-							// Server Labels
-							serverID, serverName, clusterName, jsDomain, clusterLeader, isMetaLeader,
-							// Stream Labels
-							accountName, accountName, accountID, streamName, streamLeader, isStreamLeader, streamRaftGroup,
-							// Source Labels
-							sourceName, sourceAPI, sourceDeliver, sourceFilter,
-						)
+						return prometheus.MustNewConstMetric(key, prometheus.GaugeValue, value, labelValues...)
 					}
 					ch <- sourceMetric(nc.streamSourceLag, float64(source.Lag))
 					ch <- sourceMetric(nc.streamSourceActive, float64(source.Active))
@@ -577,15 +572,9 @@ func (nc *jszCollector) Collect(ch chan<- prometheus.Metric) {
 						mirrorAPI = mirror.External.ApiPrefix
 						mirrorDeliver = mirror.External.DeliverPrefix
 					}
+					labelValues := append(append([]string{}, streamLabelValues...), mirrorName, mirrorAPI, mirrorDeliver)
 					mirrorMetric := func(key *prometheus.Desc, value float64) prometheus.Metric {
-						return prometheus.MustNewConstMetric(key, prometheus.GaugeValue, value,
-							// Server Labels
-							serverID, serverName, clusterName, jsDomain, clusterLeader, isMetaLeader,
-							// Stream Labels
-							accountName, accountName, accountID, streamName, streamLeader, isStreamLeader, streamRaftGroup,
-							// Mirror Labels
-							mirrorName, mirrorAPI, mirrorDeliver,
-						)
+						return prometheus.MustNewConstMetric(key, prometheus.GaugeValue, value, labelValues...)
 					}
 					ch <- mirrorMetric(nc.streamMirrorLag, float64(mirror.Lag))
 					ch <- mirrorMetric(nc.streamMirrorActive, float64(mirror.Active))

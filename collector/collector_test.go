@@ -1034,6 +1034,31 @@ func TestJetStreamSourceMetricsWithoutExternal(t *testing.T) {
 	verifyLabels(JetStreamSystem, url, "streams", expectedLabels, t)
 }
 
+// gatherJsz scrapes a jsz collector through a registry, as /metrics does, so duplicate series
+// and label mismatches fail the scrape instead of passing unnoticed.
+func gatherJsz(url, endpoint string, streamMetaKeys []string) (map[string][]map[string]string, error) {
+	reg := prometheus.NewRegistry()
+	coll := NewJszCollector(endpoint, "", []*CollectedServer{{ID: "id", URL: url}}, streamMetaKeys, nil)
+	if err := reg.Register(coll); err != nil {
+		return nil, err
+	}
+	mfs, err := reg.Gather()
+	if err != nil {
+		return nil, err
+	}
+	series := make(map[string][]map[string]string)
+	for _, mf := range mfs {
+		for _, m := range mf.GetMetric() {
+			labels := make(map[string]string)
+			for _, lp := range m.GetLabel() {
+				labels[lp.GetName()] = lp.GetValue()
+			}
+			series[mf.GetName()] = append(series[mf.GetName()], labels)
+		}
+	}
+	return series, nil
+}
+
 // One origin sourced several times with different filters (the cross-account pattern where
 // each filter subject has its own CONSUMER.CREATE rule) must yield one series per filter,
 // not duplicate series that fail the whole scrape.
@@ -1093,6 +1118,58 @@ func TestJetStreamSourceMetricsSameOriginSeveralFilters(t *testing.T) {
 			if !got[want] {
 				t.Fatalf("%s: no series with source_filter=%q; got %v", m, want, got)
 			}
+		}
+	}
+}
+
+func TestJetStreamSourceAndMirrorMetricsWithStreamMetaKeys(t *testing.T) {
+	clientPort := 4233
+	monitorPort := 8233
+	s, err := pet.RunJetStreamServerWithPorts(clientPort, monitorPort, "ABC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		os.RemoveAll(s.StoreDir())
+		s.Shutdown()
+	}()
+
+	url := fmt.Sprintf("http://127.0.0.1:%d/", monitorPort)
+	nc, err := nats.Connect(fmt.Sprintf("nats://localhost:%d", clientPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	streams := []*nats.StreamConfig{
+		{Name: "events", Subjects: []string{"evt.>"}},
+		{Name: "copy", Metadata: map[string]string{"team": "a"}, Sources: []*nats.StreamSource{{Name: "events"}}},
+		{Name: "replica", Metadata: map[string]string{"team": "b"}, Mirror: &nats.StreamSource{Name: "events"}},
+	}
+	for _, cfg := range streams {
+		if _, err = js.AddStream(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(2 * time.Second)
+
+	series, err := gatherJsz(url, "all", []string{"team"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for m, want := range map[string]string{
+		"jetstream_stream_source_lag":                "a",
+		"jetstream_stream_source_active_duration_ns": "a",
+		"jetstream_stream_mirror_lag":                "b",
+		"jetstream_stream_mirror_active_duration_ns": "b",
+	} {
+		if len(series[m]) != 1 || series[m][0]["stream_meta_team"] != want {
+			t.Fatalf("%s: want one series with stream_meta_team=%q, got %v", m, want, series[m])
 		}
 	}
 }
