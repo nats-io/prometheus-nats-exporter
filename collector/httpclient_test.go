@@ -15,12 +15,15 @@ package collector
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -175,6 +178,60 @@ func TestHealthzReportsUnreachableWhenServerHangs(t *testing.T) {
 		t.Fatalf("gnatsd_healthz_status emitted for an unreachable server: %v", got)
 	}
 	assertMetricSample(t, samples, "gnatsd_healthz_status_value", map[string]string{"value": "unreachable"}, 0)
+}
+
+// When a poll fails, varz must drop that server's series instead of
+// repeating the values from its last successful poll, so a stuck server
+// shows up as missing data rather than as a flat line.
+func TestVarzDropsSeriesOfServerThatStopsAnswering(t *testing.T) {
+	newServer := func(connections int) (*httptest.Server, *atomic.Bool) {
+		var hang atomic.Bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hang.Load() {
+				<-r.Context().Done() // never answer; return once the client gives up
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"connections":%d}`, connections)
+		}))
+		t.Cleanup(srv.Close)
+		return srv, &hang
+	}
+	srvA, hangA := newServer(42)
+	srvB, hangB := newServer(7)
+
+	hc := NewHTTPClient()
+	hc.Timeout = 200 * time.Millisecond
+	servers := []*CollectedServer{{ID: "a", URL: srvA.URL}, {ID: "b", URL: srvB.URL}}
+	coll := NewCollector(CoreSystem, "varz", "", servers, WithHTTPClient(hc))
+
+	connections := func() map[string]float64 {
+		t.Helper()
+		samples, err := collectorSamples(coll, []string{"gnatsd_varz_connections"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make(map[string]float64)
+		for _, sample := range samples["gnatsd_varz_connections"] {
+			got[sample.labels["server_id"]] = sample.value
+		}
+		return got
+	}
+
+	if got, want := connections(), map[string]float64{"a": 42, "b": 7}; !maps.Equal(got, want) {
+		t.Fatalf("both servers answer: connections = %v, want %v", got, want)
+	}
+	hangA.Store(true)
+	if got, want := connections(), map[string]float64{"b": 7}; !maps.Equal(got, want) {
+		t.Fatalf("server a hangs: connections = %v, want %v", got, want)
+	}
+	hangB.Store(true)
+	if got := connections(); len(got) != 0 {
+		t.Fatalf("both servers hang: connections = %v, want none", got)
+	}
+	hangA.Store(false)
+	if got, want := connections(), map[string]float64{"a": 42}; !maps.Equal(got, want) {
+		t.Fatalf("server a answers again: connections = %v, want %v", got, want)
+	}
 }
 
 func TestServerIDLookupUsesInjectedHTTPClient(t *testing.T) {
