@@ -213,7 +213,8 @@ func (nc *NATSCollector) makeRequests() map[string]map[string]interface{} {
 		var response = map[string]interface{}{}
 		if err := getMetricURL(nc.httpClient, u.URL, &response); err != nil {
 			Debugf("ignoring server %s: %v", u.ID, err)
-			delete(resps, u.ID)
+			nc.deleteServerSeries(u.ID)
+			continue
 		}
 
 		// verify if there are any new keys in the response that we haven't seen before
@@ -226,6 +227,21 @@ func (nc *NATSCollector) makeRequests() map[string]map[string]interface{} {
 		resps[u.ID] = response
 	}
 	return resps
+}
+
+// deleteServerSeries deletes every series of the given server, so a server
+// that could not be polled is reported as missing rather than with the
+// values from its last successful poll.
+func (nc *NATSCollector) deleteServerSeries(id string) {
+	labels := prometheus.Labels{"server_id": id}
+	for _, stat := range nc.Stats {
+		switch m := stat.metric.(type) {
+		case *prometheus.GaugeVec:
+			m.DeletePartialMatch(labels)
+		case *prometheus.CounterVec:
+			m.DeletePartialMatch(labels)
+		}
+	}
 }
 
 func lookupValue(response map[string]interface{}, path []string) interface{} {
