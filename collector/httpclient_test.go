@@ -176,3 +176,26 @@ func TestHealthzReportsUnreachableWhenServerHangs(t *testing.T) {
 	}
 	assertMetricSample(t, samples, "gnatsd_healthz_status_value", map[string]string{"value": "unreachable"}, 0)
 }
+
+func TestServerIDLookupUsesInjectedHTTPClient(t *testing.T) {
+	// The real server answers differently from the injected transport, so
+	// ignoring WithHTTPClient fails the test instead of hanging it in the
+	// lookup's retry loop.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"server_id":"NDEFAULTCLIENT","server_name":"default-client"}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	rt := &recordingTransport{body: `{"server_id":"NINJECTED","server_name":"injected"}`}
+	hc := &http.Client{Transport: rt}
+
+	if got := GetServerIDFromVarz(srv.URL, time.Second, WithHTTPClient(hc)); got != "NINJECTED" {
+		t.Errorf("GetServerIDFromVarz = %q, want %q", got, "NINJECTED")
+	}
+	if got := GetServerNameFromVarz(srv.URL, time.Second, WithHTTPClient(hc)); got != "injected" {
+		t.Errorf("GetServerNameFromVarz = %q, want %q", got, "injected")
+	}
+	if got, want := rt.recorded(), []string{"/varz", "/varz"}; !slices.Equal(got, want) {
+		t.Errorf("requests through the injected client = %v, want %v", got, want)
+	}
+}
