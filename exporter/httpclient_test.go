@@ -55,8 +55,8 @@ func TestExporterPollsThroughItsHTTPClient(t *testing.T) {
 	defer s.Shutdown()
 
 	rt := &recordingRoundTripper{next: &http.Transport{}}
+	opts.HTTPClient = &http.Client{Transport: rt}
 	exp := NewExporter(opts)
-	exp.httpClient = &http.Client{Transport: rt}
 	if err := exp.Start(); err != nil {
 		t.Fatalf("%v", err)
 	}

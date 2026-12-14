@@ -74,6 +74,9 @@ type NATSExporterOptions struct {
 	Prefix                  string
 	UseInternalServerID     bool
 	UseServerName           bool
+	// HTTPClient polls the NATS monitoring endpoint. If nil, Start creates
+	// one with collector.NewHTTPClient. Stop closes its idle connections.
+	HTTPClient *http.Client
 }
 
 // NATSExporter collects NATS metrics
@@ -123,8 +126,9 @@ func NewExporter(opts *NATSExporterOptions) *NATSExporter {
 	}
 	collector.ConfigureLogger(&o.LoggerOptions)
 	ne := &NATSExporter{
-		opts: o,
-		http: nil,
+		opts:       o,
+		http:       nil,
+		httpClient: o.HTTPClient,
 	}
 	if o.NATSServerURL != "" {
 		_ = ne.AddServer(o.NATSServerTag, o.NATSServerURL)
@@ -290,9 +294,9 @@ func (ne *NATSExporter) Start() error {
 	if ne.registry == nil {
 		ne.registry = prometheus.NewRegistry()
 	}
-	// One client, and so one connection pool, for every collector. It
-	// survives Stop, so a restart and the registerCollector retry path
-	// keep using it.
+	// One client, and so one connection pool, for every collector: the
+	// one from the options, or a new one. It survives Stop, so a restart
+	// and the registerCollector retry path keep using it.
 	if ne.httpClient == nil {
 		ne.httpClient = collector.NewHTTPClient()
 	}
