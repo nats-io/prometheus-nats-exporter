@@ -87,8 +87,8 @@ func TestExporterKeepsHTTPClientAcrossRestart(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	first := exp.httpClient
-	if first == nil {
-		t.Fatal("Start did not create an HTTP client")
+	if first == nil || first.Timeout <= 0 {
+		t.Fatal("Start did not create an HTTP client with a timeout")
 	}
 	exp.Stop()
 
