@@ -88,6 +88,12 @@ Usage:  ./prometheus-nats-exporter <flags> url
         Get leaf metrics.
   -log string
         Log file name.
+  -monitor_tlscacert string
+        CA bundle to verify the NATS server monitoring endpoint (https URLs). Replaces the system roots.
+  -monitor_tlscert string
+        Client certificate to present to the NATS server monitoring endpoint (https URLs).
+  -monitor_tlskey string
+        Private key for -monitor_tlscert.
   -p int
         Port to listen on. (default 7777)
   -path string
@@ -133,6 +139,18 @@ configured) is supported.
 
 e.g.
 `http://denver1.foobar.com:8222`
+
+When the monitoring endpoint uses `https` with a certificate from a private CA,
+pass that CA with `-monitor_tlscacert`. It replaces the system roots for the
+monitoring connection, and the host in the url must match a name in the server
+certificate. `-monitor_tlscert` and `-monitor_tlskey` add a client certificate,
+which is only needed when the endpoint requires one: behind an mTLS proxy, or
+when nats-server has OCSP peer verification (`ocsp_peer`) enabled on its client
+TLS block. These flags don't affect `-tlscert`, `-tlskey` and `-tlscacert`,
+which configure the exporter's own `/metrics` listener.
+
+e.g.
+`prometheus-nats-exporter -varz -monitor_tlscacert /etc/nats/ca.pem https://nats.example.com:8222`
 
 ### Route metrics
 
@@ -225,6 +243,18 @@ In just a few lines of code, configure and launch an instance of the exporter.
 
  // For convenience, you can block until the exporter is stopped
  exp.WaitUntilDone()
+```
+
+To poll an `https` monitoring endpoint whose certificate comes from a private
+CA, give the exporter an HTTP client that trusts that CA. This is what the
+`-monitor_tls*` flags do.
+
+```go
+ tlsConfig, err := collector.NewTLSConfig("/etc/nats/ca.pem", "", "")
+ if err != nil {
+  // handle the error
+ }
+ opts.HTTPClient = collector.NewHTTPClient(tlsConfig)
 ```
 
 # Monitoring Walkthrough

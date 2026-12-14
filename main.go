@@ -57,6 +57,22 @@ func parseServerIDAndURL(urlArg string) (string, string, error) {
 	return id, monURL, nil
 }
 
+// noticePlainHTTPURLs logs each server URL in args that is not https, since
+// the -monitor_tls* flags have no effect for it. Passwords are redacted.
+func noticePlainHTTPURLs(args []string) {
+	for _, arg := range args {
+		_, monURL, err := parseServerIDAndURL(arg)
+		if err != nil {
+			continue // reported when the server is added
+		}
+		u, err := url.Parse(monURL)
+		if err != nil || u.Scheme == "https" {
+			continue
+		}
+		collector.Noticef("the -monitor_tls* flags have no effect for %s, which is not an https URL", u.Redacted())
+	}
+}
+
 // updateOptions sets up additional options based on the provided flags.
 func updateOptions(debugAndTrace, useSysLog bool, opts *exporter.NATSExporterOptions) {
 	if debugAndTrace {
@@ -92,6 +108,7 @@ func main() {
 	var debugAndTrace bool
 	var retryInterval int
 	var printVersion bool
+	var monitorCaFile, monitorCertFile, monitorKeyFile string
 
 	// Setup the interrupt handler to gracefully exit.
 	c := make(chan os.Signal, 1)
@@ -140,6 +157,12 @@ func main() {
 	flag.StringVar(&opts.CertFile, "tlscert", "", "Server certificate file (Enables HTTPS).")
 	flag.StringVar(&opts.KeyFile, "tlskey", "", "Private key for server certificate (used with HTTPS).")
 	flag.StringVar(&opts.CaFile, "tlscacert", "", "Client certificate CA for verification (used with HTTPS).")
+	flag.StringVar(&monitorCaFile, "monitor_tlscacert", "",
+		"CA bundle to verify the NATS server monitoring endpoint (https URLs). Replaces the system roots.")
+	flag.StringVar(&monitorCertFile, "monitor_tlscert", "",
+		"Client certificate to present to the NATS server monitoring endpoint (https URLs).")
+	flag.StringVar(&monitorKeyFile, "monitor_tlskey", "",
+		"Private key for -monitor_tlscert.")
 	flag.StringVar(&opts.HTTPUser, "http_user", "", "Enable basic auth and set user name for HTTP scrapes.")
 	flag.StringVar(&opts.HTTPPassword, "http_pass", "", "Set the password for HTTP scrapes. NATS bcrypt supported.")
 	flag.StringVar(&opts.Prefix, "prefix", "", "Replace the default prefix for all the metrics.")
@@ -171,10 +194,20 @@ necessary.`)
 	updateOptions(debugAndTrace, useSysLog, opts)
 
 	// One client for the server ID/name lookup below and every collector.
-	opts.HTTPClient = collector.NewHTTPClient(nil)
+	monitorTLS, monitorTLSErr := collector.NewTLSConfig(monitorCaFile, monitorCertFile, monitorKeyFile)
+	opts.HTTPClient = collector.NewHTTPClient(monitorTLS)
 
 	// Create an instance of the NATS exporter.
 	exp := exporter.NewExporter(opts)
+
+	// Report TLS errors only now: Fatalf exits once NewExporter has set up the logger.
+	if monitorTLSErr != nil {
+		collector.Fatalf("invalid NATS monitor TLS configuration "+
+			"(-monitor_tlscacert, -monitor_tlscert, -monitor_tlskey): %v", monitorTLSErr)
+	}
+	if monitorTLS != nil {
+		noticePlainHTTPURLs(args)
+	}
 
 	switch {
 	case len(args) == 1 && opts.UseInternalServerID:
