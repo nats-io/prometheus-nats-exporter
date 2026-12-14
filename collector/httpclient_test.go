@@ -43,6 +43,15 @@ func TestNewHTTPClient(t *testing.T) {
 	if tr.Proxy == nil {
 		t.Error("Proxy is nil: HTTP_PROXY, HTTPS_PROXY and NO_PROXY would be ignored")
 	}
+	// net/http finishes a dial in the background after the request gives
+	// up, so only these limits stop a peer that stalls before answering.
+	if tr.DialContext == nil {
+		t.Error("DialContext is nil: dials would have no timeout")
+	}
+	if tr.TLSHandshakeTimeout <= 0 || tr.TLSHandshakeTimeout > hc.Timeout {
+		t.Errorf("TLSHandshakeTimeout = %v, must be > 0 and at most the client Timeout %v",
+			tr.TLSHandshakeTimeout, hc.Timeout)
+	}
 	if tr.IdleConnTimeout <= time.Minute {
 		t.Errorf("IdleConnTimeout = %v, connections must outlive Prometheus' default 1m scrape interval to be reused",
 			tr.IdleConnTimeout)

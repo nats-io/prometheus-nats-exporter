@@ -14,18 +14,23 @@
 package collector
 
 import (
+	"net"
 	"net/http"
 	"time"
 )
 
 const (
 	// defaultHTTPTimeout bounds each request to the NATS monitoring
-	// endpoint, including dialing and any TLS handshake. Prometheus runs
-	// collectors in parallel and waits for all of them, and its default
-	// scrape_timeout is 10s, so one request that never returns would fail
-	// the whole scrape. The limit is per request, not per collector: jsz
-	// makes two requests in a row and accountz one per account, so a server
-	// that stalls part-way through can hold them longer.
+	// endpoint. Prometheus runs collectors in parallel and waits for all of
+	// them, and its default scrape_timeout is 10s, so one request that never
+	// returns would fail the whole scrape. The limit is per request, not per
+	// collector: jsz makes two requests in a row and accountz one per
+	// account, so a server that stalls part-way through can hold them longer.
+	//
+	// It is also the dial and TLS handshake timeout. net/http finishes a
+	// dial in the background after the request gives up, so without them a
+	// peer that stalls before answering would keep one more socket open per
+	// collector on every scrape.
 	defaultHTTPTimeout = 5 * time.Second
 
 	// idleConnTimeout closes pooled connections that nobody reused.
@@ -43,14 +48,17 @@ const (
 )
 
 // NewHTTPClient returns a client for polling a NATS server monitoring
-// endpoint: a 5s timeout per request, proxy settings from the environment
-// (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) and a keep-alive connection pool of
-// its own. Share one client between the collectors of an exporter.
+// endpoint: a 5s timeout per request, dial and TLS handshake, proxy
+// settings from the environment (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) and a
+// keep-alive connection pool of its own. Share one client between the
+// collectors of an exporter.
 func NewHTTPClient() *http.Client {
 	return &http.Client{
 		Timeout: defaultHTTPTimeout,
 		Transport: &http.Transport{
 			Proxy:               http.ProxyFromEnvironment,
+			DialContext:         (&net.Dialer{Timeout: defaultHTTPTimeout}).DialContext,
+			TLSHandshakeTimeout: defaultHTTPTimeout,
 			IdleConnTimeout:     idleConnTimeout,
 			MaxIdleConnsPerHost: maxIdleConnsPerHost,
 		},
