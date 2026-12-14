@@ -298,7 +298,7 @@ func (ne *NATSExporter) Start() error {
 	// one from the options, or a new one. It survives Stop, so a restart
 	// and the registerCollector retry path keep using it.
 	if ne.httpClient == nil {
-		ne.httpClient = collector.NewHTTPClient()
+		ne.httpClient = collector.NewHTTPClient(nil)
 	}
 	if err := ne.registry.Register(collectors.NewGoCollector()); err != nil {
 		if errors.As(err, &prometheus.AlreadyRegisteredError{}) {

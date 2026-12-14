@@ -171,7 +171,7 @@ necessary.`)
 	updateOptions(debugAndTrace, useSysLog, opts)
 
 	// One client for the server ID/name lookup below and every collector.
-	opts.HTTPClient = collector.NewHTTPClient()
+	opts.HTTPClient = collector.NewHTTPClient(nil)
 
 	// Create an instance of the NATS exporter.
 	exp := exporter.NewExporter(opts)
