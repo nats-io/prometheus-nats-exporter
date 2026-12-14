@@ -151,9 +151,9 @@
       "pluginVersion": "8.3.4",
       "targets": [
         {
-          "expr": "nats_varz_cpu",
+          "expr": "nats_varz_cpu{namespace=~\"$namespace\"}",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{namespace}}/{{pod}}",
           "metric": "nats_varz_cpu",
           "refId": "A",
           "step": 4
@@ -243,9 +243,9 @@
       "pluginVersion": "8.3.4",
       "targets": [
         {
-          "expr": "nats_varz_mem",
+          "expr": "nats_varz_mem{namespace=~\"$namespace\"}",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{namespace}}/{{pod}}",
           "metric": "nats_varz_mem",
           "refId": "A",
           "step": 4
@@ -346,9 +346,9 @@
       "pluginVersion": "8.3.4",
       "targets": [
         {
-          "expr": "rate(nats_varz_in_bytes[$__rate_interval])",
+          "expr": "rate(nats_varz_in_bytes{namespace=~\"$namespace\"}[$__rate_interval])",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{namespace}}/{{pod}}",
           "metric": "nats_varz_in_bytes",
           "refId": "A",
           "step": 10
@@ -436,9 +436,9 @@
       "pluginVersion": "8.3.4",
       "targets": [
         {
-          "expr": "rate(nats_varz_in_msgs[$__rate_interval])",
+          "expr": "rate(nats_varz_in_msgs{namespace=~\"$namespace\"}[$__rate_interval])",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{namespace}}/{{pod}}",
           "metric": "nats_varz_in_msgs",
           "refId": "A",
           "step": 10
@@ -526,9 +526,9 @@
       "pluginVersion": "8.3.4",
       "targets": [
         {
-          "expr": "rate(nats_varz_out_bytes[$__rate_interval])",
+          "expr": "rate(nats_varz_out_bytes{namespace=~\"$namespace\"}[$__rate_interval])",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{namespace}}/{{pod}}",
           "metric": "nats_varz_out_bytes",
           "refId": "A",
           "step": 10
@@ -616,9 +616,9 @@
       "pluginVersion": "8.3.4",
       "targets": [
         {
-          "expr": "rate(nats_varz_out_msgs[$__rate_interval])",
+          "expr": "rate(nats_varz_out_msgs{namespace=~\"$namespace\"}[$__rate_interval])",
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{namespace}}/{{pod}}",
           "metric": "nats_varz_out_msgs",
           "refId": "A",
           "step": 10
@@ -722,9 +722,9 @@
       "pluginVersion": "8.3.4",
       "targets": [
         {
-          "expr": "nats_varz_connections",
+          "expr": "nats_varz_connections{namespace=~\"$namespace\"}",
           "intervalFactor": 1,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{namespace}}/{{pod}}",
           "metric": "nats_varz_connections",
           "refId": "A",
           "step": 2
@@ -815,10 +815,10 @@
       "pluginVersion": "8.3.4",
       "targets": [
         {
-          "expr": "nats_varz_subscriptions",
+          "expr": "nats_varz_subscriptions{namespace=~\"$namespace\"}",
           "hide": false,
           "intervalFactor": 2,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{namespace}}/{{pod}}",
           "metric": "nats_varz_subscriptions",
           "refId": "A",
           "step": 4
@@ -909,9 +909,9 @@
       "pluginVersion": "8.3.4",
       "targets": [
         {
-          "expr": "nats_varz_slow_consumers",
+          "expr": "nats_varz_slow_consumers{namespace=~\"$namespace\"}",
           "intervalFactor": 1,
-          "legendFormat": "{{server_id}}",
+          "legendFormat": "{{namespace}}/{{pod}}",
           "metric": "nats_varz_slow_consumers",
           "refId": "A",
           "step": 2
@@ -926,7 +926,33 @@
   "style": "dark",
   "tags": [],
   "templating": {
-    "list": []
+    "list": [
+      {
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS__NATS-PROMETHEUS}"
+        },
+        "definition": "label_values(nats_varz_cpu, namespace)",
+        "includeAll": true,
+        "label": "Namespace",
+        "multi": true,
+        "name": "namespace",
+        "options": [],
+        "query": {
+          "query": "label_values(nats_varz_cpu, namespace)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "type": "query"
+      }
+    ]
   },
   "time": {
     "from": "now-5m",
