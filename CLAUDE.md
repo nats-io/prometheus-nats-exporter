@@ -43,8 +43,8 @@ go test -v -race -count=1 -parallel=1 ./collector/... -run TestName
   - `myid,http://host:8222` → explicit ID
   - single URL + `-use_internal_server_id` / `-use_internal_server_name` → fetched from `/varz`, retrying every `-ri` seconds (default 30) until the server answers
 - Several URLs are accepted but print a warning; one exporter per server is the supported model.
-- Scrape endpoint: HTTPS via `-tlscert`/`-tlskey`; basic auth via `-http_user`/`-http_pass` (bcrypt hashes accepted). `-tlscacert` does **not** enable client cert verification: `generateTLSConfig` loads it into `ClientCAs` but hard-codes `ClientAuth: tls.NoClientCert`, so client certs are never requested.
-- Logging: stdout by default; `-l` file, `-s` syslog, `-r` remote syslog; `-D`/`-V`/`-DV` for debug/trace.
+- Scrape endpoint: HTTPS via `-tlscert`/`-tlskey`; basic auth via `-http_user`/`-http_pass` (plain text or a `$2a$` bcrypt hash; any other prefix, such as the `$2y$` that `htpasswd -B` writes, is compared as plain text). `-tlscacert` does **not** enable client cert verification: `generateTLSConfig` loads it into `ClientCAs` but hard-codes `ClientAuth: tls.NoClientCert`, so client certs are never requested.
+- Logging: stderr by default; `-l` file, `-s` syslog, `-r` remote syslog; `-D`/`-V`/`-DV` for debug/trace.
 
 ## Architecture
 
@@ -55,14 +55,15 @@ go test -v -race -count=1 -parallel=1 ./collector/... -run TestName
 **`collector/`** — one file per endpoint; `NewCollector` in `collector.go` dispatches by endpoint name.
 
 - **Reflection-based** (`NATSCollector` + `objectToMetrics` in `collector.go`), used only for `varz` and `subsz`:
-  - Nested JSON is flattened into metric names (`cluster.tls_timeout` → `cluster_tls_timeout`); every JSON number becomes a gauge.
-  - String fields are dropped unless their key is in `labelKeys` (`server_id`, `server_name`, `version`, `domain`, `leader`, `name`, `start`, `config_load_time`). RFC3339 values become Unix-timestamp gauges; other allowed strings become a gauge set to 1 with a `value` label.
-  - `skipFQN` drops a fixed set of flattened names (`leaf`, `trusted_operators_claim`, some `cluster_*`/`gateway_*` port and timeout settings). Matching is exact, not by prefix.
-  - `mapKeys()` tracks response keys between scrapes; if the server's JSON shape changes, metrics are rebuilt rather than silently missing new fields.
+  - Nested JSON is flattened into metric names (`jetstream.config.max_memory` → `jetstream_config_max_memory`), and numbers become gauges. Booleans, arrays and `skipFQN` entries are dropped.
+  - String fields are dropped unless their key is in `labelKeys` (`server_id`, `server_name`, `version`, `domain`, `leader`, `name`, `start`, `config_load_time`). RFC3339 values become gauges holding Unix time in **milliseconds**; other allowed strings become a gauge set to 1 with a `value` label.
+  - `skipFQN` drops a fixed set of flattened names (`leaf`, `trusted_operators_claim`, some `cluster_*`/`gateway_*` port, timeout and retry settings). Names are matched exactly, not by prefix, but an entry that is a JSON object (`leaf`) drops everything below it.
+  - `mapKeys()` compares the response keys on every scrape. When they change, metrics for new fields are added, but none are removed: a field that disappears from the response keeps exporting its last value.
 - **Hand-written** (`Describe`/`Collect` with explicit `prometheus.Desc`s): `connz`, `routez`, `gatewayz`, `leafz`, `accstatz`, `accountz`, `healthz`, `jsz`. New server fields on these endpoints are **not** picked up automatically; add them explicitly. `jsz` is hand-written because its account→stream→consumer hierarchy needs typed labels with fixed cardinality.
 - **`healthz.go` dual-metric pattern**: `healthz_status` is 0=ok / 1=not ok and is only emitted when the HTTP call succeeded; `healthz_status_value` is always emitted, with **inverted** polarity (1=ok) and a `value` label holding the server's status string or `unreachable`. Both are intentional; preserve them when modifying.
-- Polling is synchronous inside `Collect()`: every Prometheus scrape makes live HTTP requests to NATS, and nothing is cached. Collectors embed `sync.Mutex` and lock for the whole collection.
-- HTTP timeouts are **not** configurable: `jsz` uses a hard-coded 5s client; every other collector uses `http.DefaultClient`, which has no timeout.
+- Polling is synchronous inside `Collect()`: every Prometheus scrape makes live HTTP requests to NATS. When a server doesn't answer, the hand-written collectors export no series for it, except `healthz_status_value`, which reports `unreachable`. `varz` and `subsz` instead keep exporting the last values they saw (PR #473 changes this).
+- Only `NATSCollector` (`varz`, `subsz`) locks its mutex. The hand-written collectors embed `sync.Mutex` but never lock it, and concurrent scrapes run their `Collect()` in parallel, so add locking before giving one of them mutable state.
+- HTTP clients: there is no shared client and no configurable timeout (PR #473 changes this). `jsz` builds its own client with a hard-coded 5s timeout. `varz`/`subsz` build theirs in `newNatsCollector`, with no timeout and a bare `http.Transport` that ignores the proxy environment variables. All other collectors use `http.DefaultClient`, which has no timeout.
 - Metric types: reflection-based metrics are always gauges, even counter-like `varz` fields such as `in_msgs`. Hand-written collectors pick types per metric. Notably, in `connz`, `in_bytes`/`out_bytes`/`in_msgs`/`out_msgs` (per-connection and totals) are **counters**, and per-connection `start`/`last_activity`/`uptime` are untyped. Check the `prometheus.*Value` passed to `MustNewConstMetric` before assuming a type.
 
 **`test/`** — test helpers: embedded NATS servers (`RunServer`, `RunJetStreamServerWithPorts`, …) and **static fixture servers** serving canned JSON from `test/data.go` (`RunJszStaticServer`, `RunGatewayzStaticServer`, `RunAccstatzStaticServer`, `RunLeafzStaticServer`, `RunRoutezStaticServer`). For endpoints whose output is hard to produce from an embedded server, add a static fixture instead of coercing embedded NATS into the right shape.
@@ -83,9 +84,11 @@ go test -v -race -count=1 -parallel=1 ./collector/... -run TestName
 | `streams` / `stream` | `/jsz?streams=true` |
 | `consumers` / `consumer` / `all` | `/jsz?consumers=true&config=true&raft=true` |
 
+Every value also polls `/varz`, for the `server_name` label. If that fails, no JetStream metrics are emitted, so a `/jsz` test fixture must serve `/varz` too. Only `consumers`/`all` fetch the stream config, so only they export `jetstream_stream_limit_*` and fill in the stream metadata labels below.
+
 Stream/consumer metadata can be promoted to labels:
 
-- `-jsz_stream_meta_keys "k1,k2"` → `stream_meta_<key>` labels on stream metrics and everything derived from them (consumer, source, mirror)
+- `-jsz_stream_meta_keys "k1,k2"` → `stream_meta_<key>` labels on stream and consumer metrics. Known bug: with this flag, any stream that has a source or a mirror makes the whole scrape fail with HTTP 500, unless `-jsz accounts` is used (fixed by PR #462).
 - `-jsz_consumer_meta_keys "k1,k2"` → `consumer_meta_<key>` labels on consumer metrics
 
 ## Release & distribution
