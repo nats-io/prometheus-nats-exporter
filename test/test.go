@@ -58,13 +58,7 @@ func RunGatewayzStaticServer(wg *sync.WaitGroup) *http.Server {
 	mux.HandleFunc("/gatewayz", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, GatewayzTestResponse())
 	})
-	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
-
-	go func() {
-		defer wg.Done()
-		srv.ListenAndServe()
-	}()
-	return srv
+	return runStaticServer(wg, mux)
 }
 
 // RunAccstatzStaticServer starts an http server with static content
@@ -73,13 +67,7 @@ func RunAccstatzStaticServer(wg *sync.WaitGroup) *http.Server {
 	mux.HandleFunc("/accstatz", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, AccstatzTestResponse())
 	})
-	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
-
-	go func() {
-		defer wg.Done()
-		srv.ListenAndServe()
-	}()
-	return srv
+	return runStaticServer(wg, mux)
 }
 
 // RunLeafzStaticServer runs a leafz static server.
@@ -88,13 +76,7 @@ func RunLeafzStaticServer(wg *sync.WaitGroup) *http.Server {
 	mux.HandleFunc("/leafz", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, leafzTestResponse())
 	})
-	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
-
-	go func() {
-		defer wg.Done()
-		srv.ListenAndServe()
-	}()
-	return srv
+	return runStaticServer(wg, mux)
 }
 
 // RunRoutezStaticServer runs a routez static server.
@@ -103,13 +85,7 @@ func RunRoutezStaticServer(wg *sync.WaitGroup) *http.Server {
 	mux.HandleFunc("/routez", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, RoutezTestResponse())
 	})
-	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
-
-	go func() {
-		defer wg.Done()
-		srv.ListenAndServe()
-	}()
-	return srv
+	return runStaticServer(wg, mux)
 }
 
 // RunJszStaticServer runs a jsz static server.
@@ -127,11 +103,21 @@ func RunJszStaticServer(wg *sync.WaitGroup) *http.Server {
 			"cluster": {"name": "test-cluster"}
 		}`)
 	})
+	return runStaticServer(wg, mux)
+}
+
+// runStaticServer serves mux on StaticPort. It binds the port before it
+// returns, so a request made right away is not refused.
+func runStaticServer(wg *sync.WaitGroup, mux *http.ServeMux) *http.Server {
 	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		panic(fmt.Sprintf("Unable to start static server: %v", err))
+	}
 
 	go func() {
 		defer wg.Done()
-		srv.ListenAndServe()
+		srv.Serve(ln)
 	}()
 	return srv
 }
