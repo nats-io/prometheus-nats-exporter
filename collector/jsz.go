@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	nats "github.com/nats-io/nats-server/v2/server"
 	"github.com/prometheus/client_golang/prometheus"
@@ -88,6 +87,7 @@ func newJszCollector(
 	system, endpoint string,
 	servers []*CollectedServer,
 	streamMetaKeys, consumerMetaKeys []string,
+	hc *http.Client,
 ) prometheus.Collector {
 	serverLabels := []string{"server_id", "server_name", "cluster", "domain", "meta_leader", "is_meta_leader"}
 
@@ -128,10 +128,8 @@ func newJszCollector(
 	mirrorLabels = append(mirrorLabels, "mirror_deliver")
 
 	nc := &jszCollector{
-		httpClient: &http.Client{
-			Timeout: 5 * time.Second,
-		},
-		endpoint: endpoint,
+		httpClient: hc,
+		endpoint:   endpoint,
 		// jetstream_disabled
 		disabled: prometheus.NewDesc(
 			prometheus.BuildFQName(system, "server", "jetstream_disabled"),

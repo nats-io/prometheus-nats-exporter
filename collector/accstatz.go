@@ -33,9 +33,9 @@ type accstatzCollector struct {
 	accountMetrics *accountMetrics
 }
 
-func newAccstatzCollector(system, endpoint string, servers []*CollectedServer) prometheus.Collector {
+func newAccstatzCollector(system, endpoint string, servers []*CollectedServer, hc *http.Client) prometheus.Collector {
 	nc := &accstatzCollector{
-		httpClient:     http.DefaultClient,
+		httpClient:     hc,
 		accountMetrics: newAccountMetrics(system, endpoint),
 	}
 

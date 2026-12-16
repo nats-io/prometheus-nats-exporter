@@ -38,11 +38,11 @@ type routezCollector struct {
 	metrics    *routeMetrics
 }
 
-func newRoutezCollector(system, endpoint string, servers []*CollectedServer) prometheus.Collector {
+func newRoutezCollector(system, endpoint string, servers []*CollectedServer, hc *http.Client) prometheus.Collector {
 	serverLabels := []string{"server_id"}
 	valueLabels := []string{"server_id", "value"}
 	rc := &routezCollector{
-		httpClient: http.DefaultClient,
+		httpClient: hc,
 		numRoutes: prometheus.NewDesc(
 			prometheus.BuildFQName(system, endpoint, "num_routes"),
 			"num_routes",

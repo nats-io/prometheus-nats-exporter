@@ -104,5 +104,7 @@ If you're using JetStream, you can import the JetStream dashboard (`grafana-jets
 
 ---
 > :warning: **Note for Helm Deployments:** When deploying the Prometheus NATS exporter via the standard Helm charts, the metrics prefix is [overridden](https://github.com/nats-io/k8s/blob/13bb6fc04855f43dd4350f2f691512d4a71ccad5/helm/charts/nats/templates/statefulset.yaml#L574) from `gnatsd` & `jetstream` to `nats`. You can either simply do a find & replace for these prefixes and replace them in the dashboard, or use `grafana-nats-dash-helm.json` and `grafana-jetstream-dash-helm.json` files (where this has been done already).
+>
+> The Helm NATS dashboard (`grafana-nats-dash-helm.json`) also has a namespace picker and names each series `namespace/pod`. Both need the `namespace` and `pod` labels on the scraped series. The chart's PodMonitor (`promExporter.podMonitor.enabled`, off by default) and pod-based service discovery normally add them. If yours are missing or named differently, servers show up as `/` or `<namespace>/`: edit the picker query, the panel filters and the legends, or use `{{server_id}}` as the legend. If one Prometheus holds several clusters, add your cluster label to the legend.
 
 ---

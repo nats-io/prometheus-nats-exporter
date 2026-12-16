@@ -122,22 +122,24 @@ func getMetricURL(httpClient *http.Client, url string, response interface{}) err
 }
 
 // GetServerIDFromVarz gets the server ID from the server.
-func GetServerIDFromVarz(endpoint string, retryInterval time.Duration) string {
-	return getServerKeyFromVarz(endpoint, retryInterval, "server_id")
+// Options such as WithHTTPClient configure how /varz is polled.
+func GetServerIDFromVarz(endpoint string, retryInterval time.Duration, opts ...Option) string {
+	return getServerKeyFromVarz(endpoint, retryInterval, "server_id", httpClientFrom(opts))
 }
 
 // GetServerNameFromVarz gets the server name from the server.
-func GetServerNameFromVarz(endpoint string, retryInterval time.Duration) string {
-	return getServerKeyFromVarz(endpoint, retryInterval, "server_name")
+// Options such as WithHTTPClient configure how /varz is polled.
+func GetServerNameFromVarz(endpoint string, retryInterval time.Duration, opts ...Option) string {
+	return getServerKeyFromVarz(endpoint, retryInterval, "server_name", httpClientFrom(opts))
 }
 
-func getServerKeyFromVarz(endpoint string, retryInterval time.Duration, key string) string {
+func getServerKeyFromVarz(endpoint string, retryInterval time.Duration, key string, hc *http.Client) string {
 	// Retry periodically until available, in case it never starts
 	// then a liveness check against the NATS Server itself should
 	// detect that an restart the server, in terms of the exporter
 	// we just wait for it to eventually be available.
 	getServerVarzValue := func() (string, error) {
-		resp, err := http.DefaultClient.Get(endpoint + "/varz")
+		resp, err := hc.Get(endpoint + "/varz")
 		if err != nil {
 			return "", err
 		}
@@ -211,7 +213,8 @@ func (nc *NATSCollector) makeRequests() map[string]map[string]interface{} {
 		var response = map[string]interface{}{}
 		if err := getMetricURL(nc.httpClient, u.URL, &response); err != nil {
 			Debugf("ignoring server %s: %v", u.ID, err)
-			delete(resps, u.ID)
+			nc.deleteServerSeries(u.ID)
+			continue
 		}
 
 		// verify if there are any new keys in the response that we haven't seen before
@@ -224,6 +227,21 @@ func (nc *NATSCollector) makeRequests() map[string]map[string]interface{} {
 		resps[u.ID] = response
 	}
 	return resps
+}
+
+// deleteServerSeries deletes every series of the given server, so a server
+// that could not be polled is reported as missing rather than with the
+// values from its last successful poll.
+func (nc *NATSCollector) deleteServerSeries(id string) {
+	labels := prometheus.Labels{"server_id": id}
+	for _, stat := range nc.Stats {
+		switch m := stat.metric.(type) {
+		case *prometheus.GaugeVec:
+			m.DeletePartialMatch(labels)
+		case *prometheus.CounterVec:
+			m.DeletePartialMatch(labels)
+		}
+	}
 }
 
 func lookupValue(response map[string]interface{}, path []string) interface{} {
@@ -428,10 +446,7 @@ func mapKeys(input map[string]any, prefix string) map[string]struct{} {
 	return keys
 }
 
-func newNatsCollector(system, endpoint string, servers []*CollectedServer) prometheus.Collector {
-	// TODO:  Potentially add TLS config in the transport.
-	tr := &http.Transport{}
-	hc := &http.Client{Transport: tr}
+func newNatsCollector(system, endpoint string, servers []*CollectedServer, hc *http.Client) prometheus.Collector {
 	nc := &NATSCollector{
 		httpClient: hc,
 		system:     system,
@@ -469,39 +484,44 @@ func boolToFloat(b bool) float64 {
 
 // NewCollector creates a new NATS Collector from a list of monitoring URLs.
 // Each URL should be to a specific endpoint (e.g. varz, connz, healthz, subsz, or routez)
-func NewCollector(system, endpoint, prefix string, servers []*CollectedServer) prometheus.Collector {
+// Options such as WithHTTPClient configure how the endpoint is polled.
+func NewCollector(system, endpoint, prefix string, servers []*CollectedServer, opts ...Option) prometheus.Collector {
+	hc := httpClientFrom(opts)
 	if isHealthzEndpoint(system, endpoint) {
-		return newHealthzCollector(getSystem(system, prefix), endpoint, servers)
+		return newHealthzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isConnzEndpoint(system, endpoint) {
-		return newConnzCollector(getSystem(system, prefix), endpoint, servers)
+		return newConnzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isGatewayzEndpoint(system, endpoint) {
-		return newGatewayzCollector(getSystem(system, prefix), endpoint, servers)
+		return newGatewayzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isAccstatzEndpoint(system, endpoint) {
-		return newAccstatzCollector(getSystem(system, prefix), endpoint, servers)
+		return newAccstatzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isAccountzEndpoint(system, endpoint) {
-		return newAccountzCollector(getSystem(system, prefix), endpoint, servers)
+		return newAccountzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isLeafzEndpoint(system, endpoint) {
-		return newLeafzCollector(getSystem(system, prefix), endpoint, servers)
+		return newLeafzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isRoutezEndpoint(system, endpoint) {
-		return newRoutezCollector(getSystem(system, prefix), endpoint, servers)
+		return newRoutezCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isJszEndpoint(system) {
-		return newJszCollector(getSystem(system, prefix), endpoint, servers, []string{}, []string{})
+		return newJszCollector(getSystem(system, prefix), endpoint, servers, []string{}, []string{}, hc)
 	}
-	return newNatsCollector(getSystem(system, prefix), endpoint, servers)
+	return newNatsCollector(getSystem(system, prefix), endpoint, servers, hc)
 }
 
 // NewJszCollector creates a new NATS JetStream Collector.
+// Options such as WithHTTPClient configure how the endpoint is polled.
 func NewJszCollector(
 	endpoint, prefix string,
 	servers []*CollectedServer,
 	streamMetaKeys, consumerMetaKeys []string,
+	opts ...Option,
 ) prometheus.Collector {
-	return newJszCollector(getSystem(JetStreamSystem, prefix), endpoint, servers, streamMetaKeys, consumerMetaKeys)
+	return newJszCollector(getSystem(JetStreamSystem, prefix), endpoint, servers,
+		streamMetaKeys, consumerMetaKeys, httpClientFrom(opts))
 }

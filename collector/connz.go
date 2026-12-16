@@ -72,7 +72,6 @@ type connzCollectorDetailed struct {
 func createConnzCollector(system string) *connzCollector {
 	summaryLabels := []string{"server_id"}
 	return &connzCollector{
-		httpClient: http.DefaultClient,
 		numConnections: prometheus.NewDesc(
 			prometheus.BuildFQName(system, connzEndpoint, "num_connections"),
 			"num_connections",
@@ -209,7 +208,7 @@ func createConnzDetailedCollector(system string) *connzCollector {
 	return connzCollector
 }
 
-func newConnzCollector(system, endpoint string, servers []*CollectedServer) prometheus.Collector {
+func newConnzCollector(system, endpoint string, servers []*CollectedServer, hc *http.Client) prometheus.Collector {
 	var nc *connzCollector
 	if endpoint == connzDetailedEndpoint {
 		nc = createConnzDetailedCollector(system)
@@ -217,6 +216,7 @@ func newConnzCollector(system, endpoint string, servers []*CollectedServer) prom
 	} else {
 		nc = createConnzCollector(system)
 	}
+	nc.httpClient = hc
 	nc.servers = make([]*CollectedServer, len(servers))
 	for i, s := range servers {
 		nc.servers[i] = &CollectedServer{

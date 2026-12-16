@@ -43,9 +43,9 @@ type healthzCollector struct {
 	statusValue *prometheus.Desc
 }
 
-func newHealthzCollector(system, endpoint string, servers []*CollectedServer) prometheus.Collector {
+func newHealthzCollector(system, endpoint string, servers []*CollectedServer, hc *http.Client) prometheus.Collector {
 	nc := &healthzCollector{
-		httpClient: http.DefaultClient,
+		httpClient: hc,
 		status: prometheus.NewDesc(
 			prometheus.BuildFQName(system, endpoint, "status"),
 			"status",
