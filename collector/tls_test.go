@@ -14,16 +14,29 @@
 package collector
 
 import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	pet "github.com/nats-io/prometheus-nats-exporter/test"
 	"github.com/prometheus/client_golang/prometheus"
@@ -109,6 +122,69 @@ func TestNewHTTPClientUsesTLSConfig(t *testing.T) {
 	}
 	if got := m.served(); !slices.Equal(got, []string{"/varz"}) {
 		t.Fatalf("served %v, want [/varz]", got)
+	}
+}
+
+// writeOtherCA writes a freshly generated CA certificate, unrelated to the
+// repo's test CA, and returns its path.
+func writeOtherCA(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "other test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "other-ca.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestNewHTTPClientRejectsOtherCA(t *testing.T) {
+	m := startTLSMonitor(t, tls.NoClientCert)
+	cfg, err := NewTLSConfig(writeOtherCA(t), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = getURL(NewHTTPClient(cfg), m.URL+"/varz")
+	if err == nil || !strings.Contains(err.Error(), "certificate") {
+		t.Fatalf("expected a certificate error with an unrelated CA, got %v", err)
+	}
+	if got := m.served(); len(got) != 0 {
+		t.Fatalf("served %v with an unrelated CA", got)
+	}
+}
+
+func TestNewHTTPClientVerifiesHostname(t *testing.T) {
+	m := startTLSMonitor(t, tls.NoClientCert)
+	hc := NewHTTPClient(caOnlyTLSConfig(t))
+	tr := hc.Transport.(*http.Transport)
+	tr.Proxy = nil // HTTPS_PROXY would otherwise get the request for this name
+	// Reach the test server under a name its certificate doesn't carry.
+	addr := m.Listener.Addr().String()
+	tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	err := getURL(hc, "https://not-in-the-san.invalid/varz")
+	var hostErr x509.HostnameError
+	if !errors.As(err, &hostErr) {
+		t.Fatalf("expected a hostname mismatch error, got %v", err)
+	}
+	if got := m.served(); len(got) != 0 {
+		t.Fatalf("served %v under a name the certificate doesn't carry", got)
 	}
 }
 

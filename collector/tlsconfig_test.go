@@ -15,6 +15,8 @@ package collector
 
 import (
 	"crypto/tls"
+	"crypto/x509"
+	"os"
 	"strings"
 	"testing"
 
@@ -59,6 +61,22 @@ func TestNewTLSConfig(t *testing.T) {
 				t.Fatalf("got %d certificates, want %d", len(cfg.Certificates), tc.wantCerts)
 			}
 		})
+	}
+}
+
+func TestNewTLSConfigReplacesSystemRoots(t *testing.T) {
+	cfg, err := NewTLSConfig(pet.CACertFile, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes, err := os.ReadFile(pet.CACertFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := x509.NewCertPool()
+	want.AppendCertsFromPEM(pemBytes)
+	if !cfg.RootCAs.Equal(want) {
+		t.Fatal("RootCAs is not exactly the CA file: the system roots are not replaced")
 	}
 }
 
