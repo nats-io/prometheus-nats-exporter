@@ -170,6 +170,9 @@ necessary.`)
 
 	updateOptions(debugAndTrace, useSysLog, opts)
 
+	// One client for the server ID/name lookup below and every collector.
+	opts.HTTPClient = collector.NewHTTPClient()
+
 	// Create an instance of the NATS exporter.
 	exp := exporter.NewExporter(opts)
 
@@ -177,7 +180,7 @@ necessary.`)
 	case len(args) == 1 && opts.UseInternalServerID:
 		// Pick the server id from the /varz endpoint info.
 		url := flag.Args()[0]
-		id := collector.GetServerIDFromVarz(url, opts.RetryInterval)
+		id := collector.GetServerIDFromVarz(url, opts.RetryInterval, collector.WithHTTPClient(opts.HTTPClient))
 		if err := exp.AddServer(id, url); err != nil {
 			collector.Fatalf("Unable to setup server in exporter: %s, %s: %v", id, url, err)
 		}
@@ -185,7 +188,7 @@ necessary.`)
 	case len(args) == 1 && opts.UseServerName:
 		// Pick the server name from the /varz endpoint info.
 		url := flag.Args()[0]
-		id := collector.GetServerNameFromVarz(url, opts.RetryInterval)
+		id := collector.GetServerNameFromVarz(url, opts.RetryInterval, collector.WithHTTPClient(opts.HTTPClient))
 		if err := exp.AddServer(id, url); err != nil {
 			collector.Fatalf("Unable to setup server in exporter: %s, %s: %v", id, url, err)
 		}

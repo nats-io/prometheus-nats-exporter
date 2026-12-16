@@ -74,6 +74,9 @@ type NATSExporterOptions struct {
 	Prefix                  string
 	UseInternalServerID     bool
 	UseServerName           bool
+	// HTTPClient polls the NATS monitoring endpoint. If nil, Start creates
+	// one with collector.NewHTTPClient. Stop closes its idle connections.
+	HTTPClient *http.Client
 }
 
 // NATSExporter collects NATS metrics
@@ -87,6 +90,7 @@ type NATSExporter struct {
 	Collectors []prometheus.Collector
 	servers    []*collector.CollectedServer
 	mode       uint8
+	httpClient *http.Client // polls the NATS monitoring endpoint; shared by every collector
 }
 
 // Defaults
@@ -122,8 +126,9 @@ func NewExporter(opts *NATSExporterOptions) *NATSExporter {
 	}
 	collector.ConfigureLogger(&o.LoggerOptions)
 	ne := &NATSExporter{
-		opts: o,
-		http: nil,
+		opts:       o,
+		http:       nil,
+		httpClient: o.HTTPClient,
 	}
 	if o.NATSServerURL != "" {
 		_ = ne.AddServer(o.NATSServerTag, o.NATSServerURL)
@@ -135,7 +140,8 @@ func (ne *NATSExporter) createCollector(system, endpoint string) {
 	ne.registerCollector(system, endpoint,
 		collector.NewCollector(system, endpoint,
 			ne.opts.Prefix,
-			ne.servers))
+			ne.servers,
+			collector.WithHTTPClient(ne.httpClient)))
 }
 
 func (ne *NATSExporter) createJszCollector(endpoint string, streamMetaKeys, consumerMetaKeys []string) {
@@ -144,7 +150,8 @@ func (ne *NATSExporter) createJszCollector(endpoint string, streamMetaKeys, cons
 			ne.opts.Prefix,
 			ne.servers,
 			streamMetaKeys,
-			consumerMetaKeys))
+			consumerMetaKeys,
+			collector.WithHTTPClient(ne.httpClient)))
 }
 
 func (ne *NATSExporter) registerCollector(system, endpoint string, nc prometheus.Collector) {
@@ -286,6 +293,12 @@ func (ne *NATSExporter) Start() error {
 	// modified.
 	if ne.registry == nil {
 		ne.registry = prometheus.NewRegistry()
+	}
+	// One client, and so one connection pool, for every collector: the
+	// one from the options, or a new one. It survives Stop, so a restart
+	// and the registerCollector retry path keep using it.
+	if ne.httpClient == nil {
+		ne.httpClient = collector.NewHTTPClient()
 	}
 	if err := ne.registry.Register(collectors.NewGoCollector()); err != nil {
 		if errors.As(err, &prometheus.AlreadyRegisteredError{}) {
@@ -516,6 +529,9 @@ func (ne *NATSExporter) Stop() {
 	}
 	ne.ClearCollectors()
 	ne.registry = nil
+	if ne.httpClient != nil {
+		ne.httpClient.CloseIdleConnections()
+	}
 	ne.doneWg.Done()
 	ne.mode = modeStopped
 }
