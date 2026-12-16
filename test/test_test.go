@@ -14,6 +14,11 @@
 package test
 
 import (
+	"fmt"
+	"net"
+	"net/http"
+	"runtime"
+	"sync"
 	"testing"
 )
 
@@ -22,4 +27,38 @@ func TestCreateClientConnSubscribeAndPublish(t *testing.T) {
 	defer s.Shutdown()
 
 	CreateClientConnSubscribeAndPublish(t).Close()
+}
+
+func TestStaticServersListenOnReturn(t *testing.T) {
+	// Tests poll a static server as soon as its Run function returns. If the
+	// port is not bound by then, the connection is refused, and a collector
+	// reports that as a server with no metrics.
+	//
+	// With one P, a goroutine started by the Run function does not run until
+	// this one blocks in the dial below. Binding the port in that goroutine
+	// then fails here every time, not only on a busy machine.
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+
+	servers := map[string]func(*sync.WaitGroup) *http.Server{
+		"gatewayz": RunGatewayzStaticServer,
+		"accstatz": RunAccstatzStaticServer,
+		"leafz":    RunLeafzStaticServer,
+		"routez":   RunRoutezStaticServer,
+		"jsz":      RunJszStaticServer,
+	}
+	for name, run := range servers {
+		t.Run(name, func(t *testing.T) {
+			var wg sync.WaitGroup
+			wg.Add(1)
+			s := run(&wg)
+			defer wg.Wait()
+			defer s.Close()
+
+			conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", StaticPort))
+			if err != nil {
+				t.Fatalf("Static server is not listening yet: %v", err)
+			}
+			conn.Close()
+		})
+	}
 }
