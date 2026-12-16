@@ -200,10 +200,12 @@ necessary.`)
 	// Create an instance of the NATS exporter.
 	exp := exporter.NewExporter(opts)
 
-	// Report TLS errors only now: Fatalf exits once NewExporter has set up the logger.
+	// Report TLS errors only now: before NewExporter there is no logger, and
+	// Fatalf would print nothing. The syslog loggers' Fatalf doesn't exit.
 	if monitorTLSErr != nil {
 		collector.Fatalf("invalid NATS monitor TLS configuration "+
 			"(-monitor_tlscacert, -monitor_tlscert, -monitor_tlskey): %v", monitorTLSErr)
+		os.Exit(1)
 	}
 	if monitorTLS != nil {
 		noticePlainHTTPURLs(args)
