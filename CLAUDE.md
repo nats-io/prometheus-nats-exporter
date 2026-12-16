@@ -140,7 +140,7 @@ JetStream metrics (`-jsz` flag) support filtering:
 - All metrics are implemented as gauges (set on each scrape)
 - The exporter is designed to run alongside each NATS server (1:1 mapping recommended)
 - Server response keys are tracked to detect when NATS server metrics change
-- HTTP client: `NATSExporter.Start` takes `NATSExporterOptions.HTTPClient`, or builds a `collector.NewHTTPClient(nil)` if it is nil (5s timeout per request, dial and TLS handshake, not configurable; proxy settings from the environment; its own keep-alive pool), and passes it to every collector with `collector.WithHTTPClient`. `main.go` builds one client, with the TLS config from the `-monitor_tls*` flags (`collector.NewTLSConfig`), and gives it to both the exporter and the server ID/name lookup. Without the option, `NewCollector`, `NewJszCollector` and `GetServer{ID,Name}FromVarz` each build their own. Don't hard-code a client in a collector or use `http.DefaultClient`.
+- HTTP client: `NewExporter` takes `NATSExporterOptions.HTTPClient` (a client set after it is ignored). If it is nil, `NATSExporter.Start` builds a `collector.NewHTTPClient(nil)` (5s timeout per request, dial and TLS handshake, not configurable; proxy settings from the environment; its own keep-alive pool). The exporter passes the client to every collector with `collector.WithHTTPClient`. `main.go` builds one client, with the TLS config from the `-monitor_tls*` flags (`collector.NewTLSConfig`), and gives it to both the exporter and the server ID/name lookup. Without the option, `NewCollector`, `NewJszCollector` and `GetServer{ID,Name}FromVarz` each build their own. Don't hard-code a client in a collector or use `http.DefaultClient`.
 
 ## Release & distribution
 

@@ -247,7 +247,9 @@ In just a few lines of code, configure and launch an instance of the exporter.
 
 To poll an `https` monitoring endpoint whose certificate comes from a private
 CA, give the exporter an HTTP client that trusts that CA. This is what the
-`-monitor_tls*` flags do.
+`-monitor_tls*` flags do. Set it before calling `exporter.NewExporter`, which
+takes the client from the options and ignores one set later. The snippet also
+needs `github.com/nats-io/prometheus-nats-exporter/collector` in the imports.
 
 ```go
  tlsConfig, err := collector.NewTLSConfig("/etc/nats/ca.pem", "", "")
@@ -255,6 +257,7 @@ CA, give the exporter an HTTP client that trusts that CA. This is what the
   // handle the error
  }
  opts.HTTPClient = collector.NewHTTPClient(tlsConfig)
+ exp := exporter.NewExporter(opts)
 ```
 
 # Monitoring Walkthrough

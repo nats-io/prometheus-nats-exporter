@@ -74,8 +74,9 @@ type NATSExporterOptions struct {
 	Prefix                  string
 	UseInternalServerID     bool
 	UseServerName           bool
-	// HTTPClient polls the NATS monitoring endpoint. If nil, Start creates
-	// one with collector.NewHTTPClient. Stop closes its idle connections.
+	// HTTPClient polls the NATS monitoring endpoint. NewExporter reads it,
+	// so set it before calling NewExporter. If nil, Start creates one with
+	// collector.NewHTTPClient. Stop closes its idle connections.
 	HTTPClient *http.Client
 }
 
