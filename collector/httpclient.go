@@ -14,6 +14,7 @@
 package collector
 
 import (
+	"crypto/tls"
 	"net"
 	"net/http"
 	"time"
@@ -52,12 +53,18 @@ const (
 // settings from the environment (HTTP_PROXY, HTTPS_PROXY, NO_PROXY) and a
 // keep-alive connection pool of its own. Share one client between the
 // collectors of an exporter.
-func NewHTTPClient() *http.Client {
+//
+// tlsConfig configures connections to https URLs, for example to trust a
+// private CA or to present a client certificate (see NewTLSConfig). With
+// nil, the system roots are used. The client keeps a copy, so changing
+// tlsConfig afterwards has no effect.
+func NewHTTPClient(tlsConfig *tls.Config) *http.Client {
 	return &http.Client{
 		Timeout: defaultHTTPTimeout,
 		Transport: &http.Transport{
 			Proxy:               http.ProxyFromEnvironment,
 			DialContext:         (&net.Dialer{Timeout: defaultHTTPTimeout}).DialContext,
+			TLSClientConfig:     tlsConfig.Clone(), // nil stays nil
 			TLSHandshakeTimeout: defaultHTTPTimeout,
 			IdleConnTimeout:     idleConnTimeout,
 			MaxIdleConnsPerHost: maxIdleConnsPerHost,
@@ -92,7 +99,7 @@ func httpClientFrom(opts []Option) *http.Client {
 		}
 	}
 	if o.httpClient == nil {
-		return NewHTTPClient()
+		return NewHTTPClient(nil)
 	}
 	return o.httpClient
 }

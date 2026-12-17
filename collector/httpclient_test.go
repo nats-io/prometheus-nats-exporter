@@ -29,7 +29,7 @@ import (
 )
 
 func TestNewHTTPClient(t *testing.T) {
-	hc := NewHTTPClient()
+	hc := NewHTTPClient(nil)
 	if hc == http.DefaultClient {
 		t.Fatal("NewHTTPClient returned http.DefaultClient")
 	}
@@ -60,7 +60,7 @@ func TestNewHTTPClient(t *testing.T) {
 		t.Errorf("MaxIdleConnsPerHost = %d, want >= 12: up to 12 collectors poll the same server at once",
 			tr.MaxIdleConnsPerHost)
 	}
-	if NewHTTPClient().Transport == hc.Transport {
+	if NewHTTPClient(nil).Transport == hc.Transport {
 		t.Error("two NewHTTPClient calls share a transport")
 	}
 }
@@ -170,7 +170,7 @@ func TestHealthzReportsUnreachableWhenServerHangs(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	hc := NewHTTPClient()
+	hc := NewHTTPClient(nil)
 	hc.Timeout = 200 * time.Millisecond
 	servers := []*CollectedServer{{ID: "id", URL: srv.URL}}
 	coll := NewCollector(CoreSystem, "healthz", "", servers, WithHTTPClient(hc))
@@ -208,7 +208,7 @@ func TestVarzDropsSeriesOfServerThatStopsAnswering(t *testing.T) {
 	srvA, hangA := newServer(42)
 	srvB, hangB := newServer(7)
 
-	hc := NewHTTPClient()
+	hc := NewHTTPClient(nil)
 	hc.Timeout = 200 * time.Millisecond
 	servers := []*CollectedServer{{ID: "a", URL: srvA.URL}, {ID: "b", URL: srvB.URL}}
 	coll := NewCollector(CoreSystem, "varz", "", servers, WithHTTPClient(hc))

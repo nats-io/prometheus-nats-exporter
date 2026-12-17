@@ -74,8 +74,9 @@ type NATSExporterOptions struct {
 	Prefix                  string
 	UseInternalServerID     bool
 	UseServerName           bool
-	// HTTPClient polls the NATS monitoring endpoint. If nil, Start creates
-	// one with collector.NewHTTPClient. Stop closes its idle connections.
+	// HTTPClient polls the NATS monitoring endpoint. NewExporter reads it,
+	// so set it before calling NewExporter. If nil, Start creates one with
+	// collector.NewHTTPClient. Stop closes its idle connections.
 	HTTPClient *http.Client
 }
 
@@ -298,7 +299,7 @@ func (ne *NATSExporter) Start() error {
 	// one from the options, or a new one. It survives Stop, so a restart
 	// and the registerCollector retry path keep using it.
 	if ne.httpClient == nil {
-		ne.httpClient = collector.NewHTTPClient()
+		ne.httpClient = collector.NewHTTPClient(nil)
 	}
 	if err := ne.registry.Register(collectors.NewGoCollector()); err != nil {
 		if errors.As(err, &prometheus.AlreadyRegisteredError{}) {
