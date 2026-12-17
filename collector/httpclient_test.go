@@ -132,6 +132,7 @@ func TestCollectorsUseInjectedHTTPClient(t *testing.T) {
 		{CoreSystem, "accountz", "/accountz"},
 		{CoreSystem, "leafz", "/leafz"},
 		{CoreSystem, "routez", "/routez"},
+		{CoreSystem, "expvarz", "/debug/vars"},
 		{JetStreamSystem, "all", "/jsz"},
 	}
 	for _, tc := range cases {

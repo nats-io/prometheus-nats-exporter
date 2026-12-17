@@ -508,6 +508,9 @@ func NewCollector(system, endpoint, prefix string, servers []*CollectedServer, o
 	if isRoutezEndpoint(system, endpoint) {
 		return newRoutezCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
+	if isExpvarzEndpoint(system, endpoint) {
+		return newExpvarzCollector(getSystem(system, prefix), endpoint, servers, hc)
+	}
 	if isJszEndpoint(system) {
 		return newJszCollector(getSystem(system, prefix), endpoint, servers, []string{}, []string{}, hc)
 	}
