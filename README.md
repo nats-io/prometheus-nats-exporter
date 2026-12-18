@@ -64,6 +64,8 @@ Usage:  ./prometheus-nats-exporter <flags> url
         Get connection metrics.
   -connz_detailed connz
         Get detailed connection metrics for each client. Enables flag connz implicitly.
+  -expvarz
+        Get the server's Go runtime memory and GC metrics from /debug/vars.
   -gatewayz
         Get gateway metrics.
   -healthz
@@ -177,6 +179,35 @@ the configured prefix: `gnatsd` by default and commonly `nats` in Helm deploymen
 spiky values can indicate head-of-line blocking on that route. The `rid` label
 distinguishes pooled connections to the same peer, while `account` identifies
 dedicated pinned-account routes.
+
+### Go runtime metrics
+
+Enable `-expvarz` to export the server's own Go memory and garbage collector
+statistics (`runtime.MemStats`), read from `/debug/vars` on the monitoring port.
+The exporter's `go_*` metrics describe the exporter process, not the server.
+Metric names use the configured prefix: `gnatsd` by default and commonly `nats`
+in Helm deployments.
+
+| Metric suffix | Type | Source | Description |
+| --- | --- | --- | --- |
+| `expvarz_memstats_gc_cycles_total` | counter | `NumGC` | Completed GC cycles. |
+| `expvarz_memstats_forced_gc_cycles_total` | counter | `NumForcedGC` | GC cycles forced by a `runtime.GC` call. |
+| `expvarz_memstats_gc_pause_seconds_total` | counter | `PauseTotalNs` | Time spent in stop-the-world GC pauses. |
+| `expvarz_memstats_alloc_bytes_total` | counter | `TotalAlloc` | Bytes allocated for heap objects. |
+| `expvarz_memstats_heap_alloc_bytes` | gauge | `HeapAlloc` | Bytes of allocated heap objects. |
+| `expvarz_memstats_heap_objects` | gauge | `HeapObjects` | Allocated heap objects. |
+| `expvarz_memstats_heap_inuse_bytes` | gauge | `HeapInuse` | Bytes in in-use heap spans. |
+| `expvarz_memstats_heap_released_bytes` | gauge | `HeapReleased` | Heap bytes returned to the OS. |
+| `expvarz_memstats_next_gc_bytes` | gauge | `NextGC` | Target heap size of the next GC cycle. |
+| `expvarz_memstats_sys_bytes` | gauge | `Sys` | Bytes of memory obtained from the OS. |
+| `expvarz_memstats_last_gc_time_seconds` | gauge | `LastGC` | End of the last GC cycle as Unix seconds. |
+| `expvarz_memstats_gc_cpu_fraction` | gauge | `GCCPUFraction` | Fraction of CPU time used by the GC since the server started. |
+
+`gc_cpu_fraction` is a lifetime average, so it reacts slowly. For current GC
+activity use `rate()` of `gc_cycles_total` (collections per second) and of
+`gc_pause_seconds_total` (fraction of time in stop-the-world pauses).
+`GOMEMLIMIT` is enforced against `Sys - HeapReleased`, so compare the limit
+with `sys_bytes - heap_released_bytes`.
 
 # Monitoring
 
