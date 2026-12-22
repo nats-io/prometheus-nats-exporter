@@ -1539,8 +1539,8 @@ func TestIpqueuesz(t *testing.T) {
 	defer s.Close()
 
 	url := fmt.Sprintf("http://localhost:%d", pet.StaticPort)
-	collect := func(filter string) map[string][2]float64 {
-		coll := NewIpqueueszCollector("", filter, []*CollectedServer{{ID: "id", URL: url}})
+	servers := []*CollectedServer{{ID: "id", URL: url}}
+	collect := func(coll prometheus.Collector) map[string][2]float64 {
 		ch := make(chan prometheus.Metric)
 		go func() { coll.Collect(ch); close(ch) }()
 		got := map[string][2]float64{}
@@ -1572,7 +1572,7 @@ func TestIpqueuesz(t *testing.T) {
 		return got
 	}
 
-	all := collect("")
+	all := collect(NewIpqueueszCollector("", "", servers))
 	if len(all) != 3 {
 		t.Fatalf("Expected 3 queues, got %v", all)
 	}
@@ -1581,11 +1581,15 @@ func TestIpqueuesz(t *testing.T) {
 	}
 
 	// The filter contains a space, so it must be query-escaped.
-	filtered := collect(" messages")
+	filtered := collect(NewIpqueueszCollector("", " messages", servers))
 	if len(filtered) != 2 {
 		t.Fatalf("Expected 2 stream queues, got %v", filtered)
 	}
 	if _, ok := filtered["System recvQ"]; ok {
 		t.Fatalf("Filter not applied: %v", filtered)
+	}
+
+	if got := collect(NewCollector(CoreSystem, "ipqueuesz", "", servers)); !maps.Equal(got, all) {
+		t.Fatalf("Expected NewCollector to report %v, got %v", all, got)
 	}
 }

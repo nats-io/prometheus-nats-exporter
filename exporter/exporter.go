@@ -244,7 +244,8 @@ func (ne *NATSExporter) InitializeCollectors() error {
 	}
 	if opts.GetIpqueuesz {
 		ne.registerCollector(collector.CoreSystem, "ipqueuesz",
-			collector.NewIpqueueszCollector(opts.Prefix, opts.IpqueueszFilter, ne.servers))
+			collector.NewIpqueueszCollector(opts.Prefix, opts.IpqueueszFilter, ne.servers,
+				collector.WithHTTPClient(ne.httpClient)))
 	}
 	if opts.GetJszFilter != "" {
 		switch strings.ToLower(opts.GetJszFilter) {

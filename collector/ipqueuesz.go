@@ -16,13 +16,16 @@ package collector
 import (
 	"net/http"
 	"net/url"
-	"time"
 
 	nats "github.com/nats-io/nats-server/v2/server"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
 const ipqueueszEndpoint = "ipqueuesz"
+
+func isIpqueueszEndpoint(system, endpoint string) bool {
+	return system == CoreSystem && endpoint == ipqueueszEndpoint
+}
 
 type ipqueueszCollector struct {
 	httpClient *http.Client
@@ -35,28 +38,38 @@ type ipqueueszCollector struct {
 // NewIpqueueszCollector creates a collector for the server's internal queues.
 // The server only reports queues that are not empty; filter, when set, keeps
 // only queues whose name contains it (e.g. " messages" for stream ingest).
-func NewIpqueueszCollector(prefix, filter string, servers []*CollectedServer) prometheus.Collector {
-	system := getSystem(CoreSystem, prefix)
+// Options such as WithHTTPClient configure how the endpoint is polled.
+func NewIpqueueszCollector(prefix, filter string, servers []*CollectedServer, opts ...Option) prometheus.Collector {
+	return newIpqueueszCollector(getSystem(CoreSystem, prefix), ipqueueszEndpoint, servers,
+		filter, httpClientFrom(opts))
+}
+
+func newIpqueueszCollector(system, endpoint string, servers []*CollectedServer,
+	filter string, hc *http.Client) prometheus.Collector {
 	labels := []string{"server_id", "queue"}
 	nc := &ipqueueszCollector{
-		httpClient: &http.Client{Timeout: 5 * time.Second},
+		httpClient: hc,
 		pending: prometheus.NewDesc(
-			prometheus.BuildFQName(system, ipqueueszEndpoint, "pending"),
+			prometheus.BuildFQName(system, endpoint, "pending"),
 			"Number of items waiting in the internal queue",
 			labels,
 			nil,
 		),
 		inProgress: prometheus.NewDesc(
-			prometheus.BuildFQName(system, ipqueueszEndpoint, "in_progress"),
+			prometheus.BuildFQName(system, endpoint, "in_progress"),
 			"Number of items taken from the internal queue and still being processed",
 			labels,
 			nil,
 		),
 	}
 
-	path := ipqueueszEndpoint
+	query := url.Values{}
 	if filter != "" {
-		path += "?queues=" + url.QueryEscape(filter)
+		query.Set("queues", filter)
+	}
+	path := endpoint
+	if len(query) > 0 {
+		path += "?" + query.Encode()
 	}
 	nc.servers = make([]*CollectedServer, len(servers))
 	for i, s := range servers {
