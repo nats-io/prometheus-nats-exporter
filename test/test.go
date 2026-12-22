@@ -16,6 +16,7 @@
 package test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -23,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -91,6 +93,51 @@ func RunAccstatzStaticServer(wg *sync.WaitGroup) *http.Server {
 		srv.ListenAndServe()
 	}()
 	return srv
+}
+
+// RunIpqueueszStaticServer runs an ipqueuesz static server that applies the
+// "all" and "queues" query parameters the way nats-server does.
+func RunIpqueueszStaticServer(wg *sync.WaitGroup) *http.Server {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ipqueuesz", func(w http.ResponseWriter, r *http.Request) {
+		var all bool
+		if v := r.URL.Query().Get("all"); v != "" {
+			var err error
+			if all, err = strconv.ParseBool(v); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		filter := r.URL.Query().Get("queues")
+		queues := map[string]server.IpqueueszStatusIPQ{}
+		for name, q := range IpqueueszTestResponse() {
+			if !all && q.Pending == 0 && q.InProgress == 0 {
+				continue
+			}
+			if strings.Contains(name, filter) {
+				queues[name] = q
+			}
+		}
+		b, _ := json.Marshal(queues)
+		w.Write(b)
+	})
+	srv := &http.Server{Addr: ":" + strconv.Itoa(StaticPort), Handler: mux}
+
+	go func() {
+		defer wg.Done()
+		srv.ListenAndServe()
+	}()
+	return srv
+}
+
+// IpqueueszTestResponse is the fixture served by RunIpqueueszStaticServer.
+func IpqueueszTestResponse() map[string]server.IpqueueszStatusIPQ {
+	return map[string]server.IpqueueszStatusIPQ{
+		"[ACC:A] stream 'ORDERS' messages": {Pending: 81234, InProgress: 512},
+		"[ACC:A] stream 'EVENTS' messages": {Pending: 7},
+		"[ACC:A] stream 'IDLE' messages":   {},
+		"System recvQ":                     {Pending: 3, InProgress: 1},
+	}
 }
 
 // RunLeafzStaticServer runs a leafz static server.

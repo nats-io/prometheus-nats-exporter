@@ -61,6 +61,9 @@ type NATSExporterOptions struct {
 	GetAccountz             bool
 	GetLeafz                bool
 	GetExpvarz              bool
+	GetIpqueuesz            bool
+	IpqueueszFilter         string
+	IpqueueszAll            bool
 	GetJszFilter            string
 	JszStreamMetaKeys       string
 	JszConsumerMetaKeys     string
@@ -239,6 +242,11 @@ func (ne *NATSExporter) InitializeCollectors() error {
 	}
 	if opts.GetExpvarz {
 		ne.createCollector(collector.CoreSystem, "expvarz")
+	}
+	if opts.GetIpqueuesz {
+		ne.registerCollector(collector.CoreSystem, "ipqueuesz",
+			collector.NewIpqueueszCollector(opts.Prefix, opts.IpqueueszFilter, opts.IpqueueszAll, ne.servers,
+				collector.WithHTTPClient(ne.httpClient)))
 	}
 	if opts.GetJszFilter != "" {
 		switch strings.ToLower(opts.GetJszFilter) {

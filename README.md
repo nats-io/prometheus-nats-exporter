@@ -78,6 +78,12 @@ Usage:  ./prometheus-nats-exporter <flags> url
         Set the password for HTTP scrapes. NATS bcrypt supported.
   -http_user string
         Enable basic auth and set user name for HTTP scrapes.
+  -ipqueuesz
+        Get internal queue metrics.
+  -ipqueuesz_all
+        Also report internal queues that are empty, as zeros (passes all=1). Can be expensive without -ipqueuesz_filter. Requires -ipqueuesz.
+  -ipqueuesz_filter string
+        Only report internal queues whose name contains this string (e.g. " messages"). Requires -ipqueuesz.
   -jsz string
         Select JetStream metrics to filter (e.g streams, accounts, consumers)
   -jsz_stream_meta_keys
@@ -235,6 +241,50 @@ gnatsd_varz_in_msgs{server_id="http://localhost:8222"} 0
 # TYPE gnatsd_varz_max_connections gauge
 gnatsd_varz_max_connections{server_id="http://localhost:8222"} 65536
 ```
+
+## Internal queue metrics
+
+Enable `-ipqueuesz` to collect internal queue sizes from the NATS server's
+`/ipqueuesz` endpoint. To select queues by a case-sensitive substring of their
+name, also set `-ipqueuesz_filter`:
+
+```bash
+prometheus-nats-exporter -ipqueuesz -ipqueuesz_filter " messages" "http://localhost:8222"
+```
+
+This example selects stream message queues. Without a filter, all non-empty
+internal queues are reported. The collector exposes two gauges, each labeled
+with `server_id` and `queue` (the queue name):
+
+| Metric | Description |
+| --- | --- |
+| `gnatsd_ipqueuesz_pending` | Items waiting in the queue. |
+| `gnatsd_ipqueuesz_in_progress` | Items taken from the queue and still being processed. |
+
+`-prefix` replaces `gnatsd`, so `-prefix nats` produces
+`nats_ipqueuesz_pending` and `nats_ipqueuesz_in_progress`.
+
+The `queue` label carries account, stream, consumer and RAFT group names.
+Without a filter, cardinality follows the number of busy streams, consumers and
+RAFT groups.
+
+By default the server omits empty queues, so their series disappear instead of
+reporting zero. That is fine for `pending > N` alerts. It is bad for graphs and
+`avg_over_time`, and a missing series looks the same as a failed scrape. Set
+`-ipqueuesz_all` to report empty queues as zeros.
+
+For dashboards, collect one stable series per stream:
+
+```bash
+prometheus-nats-exporter -ipqueuesz -ipqueuesz_all -ipqueuesz_filter " messages" "http://localhost:8222"
+```
+
+The stream ingest queue is named `[ACC:<account>] stream '<name>' messages`.
+Do not set `-ipqueuesz_all` without a filter unless you want every internal
+queue on the server.
+
+Requests to the NATS endpoint time out after five seconds. A failed request
+produces no queue samples for that server.
 
 # The NATS Prometheus Exporter API
 

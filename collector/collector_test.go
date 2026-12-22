@@ -1502,3 +1502,105 @@ func TestJetStreamAccountMetricsWithJSInfo(t *testing.T) {
 		t.Errorf("Did not find all expected metrics. Found: %v", foundMetrics)
 	}
 }
+
+func TestIpqueueszTimeout(t *testing.T) {
+	release := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer s.Close()
+	defer close(release)
+
+	coll := NewIpqueueszCollector("", "", false, []*CollectedServer{{ID: "id", URL: s.URL}})
+	metrics := make(chan prometheus.Metric, 2)
+	done := make(chan struct{})
+	go func() {
+		coll.Collect(metrics)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(7 * time.Second):
+		t.Fatal("Collection did not time out for a stalled endpoint")
+	}
+	if len(metrics) != 0 {
+		t.Fatal("Expected no metrics after a request timeout")
+	}
+}
+
+func TestIpqueuesz(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Add(1)
+	s := pet.RunIpqueueszStaticServer(&wg)
+	defer s.Close()
+
+	url := fmt.Sprintf("http://localhost:%d", pet.StaticPort)
+	servers := []*CollectedServer{{ID: "id", URL: url}}
+	collect := func(coll prometheus.Collector) map[string][2]float64 {
+		ch := make(chan prometheus.Metric)
+		go func() { coll.Collect(ch); close(ch) }()
+		got := map[string][2]float64{}
+		for m := range ch {
+			pb := &dto.Metric{}
+			if err := m.Write(pb); err != nil {
+				t.Fatalf("Unable to write metric: %v", err)
+			}
+			var queue string
+			for _, l := range pb.GetLabel() {
+				if l.GetName() == "server_id" && l.GetValue() != "id" {
+					t.Fatalf("Unexpected server_id %q", l.GetValue())
+				}
+				if l.GetName() == "queue" {
+					queue = l.GetValue()
+				}
+			}
+			v := got[queue]
+			switch parseDesc(m.Desc().String()) {
+			case "gnatsd_ipqueuesz_pending":
+				v[0] = pb.GetGauge().GetValue()
+			case "gnatsd_ipqueuesz_in_progress":
+				v[1] = pb.GetGauge().GetValue()
+			default:
+				t.Fatalf("Unexpected metric %s", m.Desc())
+			}
+			got[queue] = v
+		}
+		return got
+	}
+
+	const idle = "[ACC:A] stream 'IDLE' messages"
+	for _, tc := range []struct {
+		filter string
+		all    bool
+		queues int
+	}{
+		{queues: 3},
+		{all: true, queues: 4},
+		// The filter contains a space, so it must be query-escaped.
+		{filter: " messages", queues: 2},
+		{filter: " messages", all: true, queues: 3},
+	} {
+		got := collect(NewIpqueueszCollector("", tc.filter, tc.all, servers))
+		if len(got) != tc.queues {
+			t.Fatalf("filter %q all %v: expected %d queues, got %v", tc.filter, tc.all, tc.queues, got)
+		}
+		if v := got["[ACC:A] stream 'ORDERS' messages"]; v != [2]float64{81234, 512} {
+			t.Fatalf("Unexpected pending/in_progress %v", v)
+		}
+		if v, ok := got[idle]; ok != tc.all || v != [2]float64{} {
+			t.Fatalf("filter %q all %v: unexpected idle queue in %v", tc.filter, tc.all, got)
+		}
+		if _, ok := got["System recvQ"]; ok != (tc.filter == "") {
+			t.Fatalf("Filter %q not applied: %v", tc.filter, got)
+		}
+	}
+
+	want := collect(NewIpqueueszCollector("", "", false, servers))
+	if got := collect(NewCollector(CoreSystem, "ipqueuesz", "", servers)); !maps.Equal(got, want) {
+		t.Fatalf("Expected NewCollector to report %v, got %v", want, got)
+	}
+}
