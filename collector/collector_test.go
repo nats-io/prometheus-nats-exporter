@@ -1514,7 +1514,7 @@ func TestIpqueueszTimeout(t *testing.T) {
 	defer s.Close()
 	defer close(release)
 
-	coll := NewIpqueueszCollector("", "", []*CollectedServer{{ID: "id", URL: s.URL}})
+	coll := NewIpqueueszCollector("", "", false, []*CollectedServer{{ID: "id", URL: s.URL}})
 	metrics := make(chan prometheus.Metric, 2)
 	done := make(chan struct{})
 	go func() {
@@ -1572,24 +1572,35 @@ func TestIpqueuesz(t *testing.T) {
 		return got
 	}
 
-	all := collect(NewIpqueueszCollector("", "", servers))
-	if len(all) != 3 {
-		t.Fatalf("Expected 3 queues, got %v", all)
-	}
-	if v := all["[ACC:A] stream 'ORDERS' messages"]; v != [2]float64{81234, 512} {
-		t.Fatalf("Unexpected pending/in_progress %v", v)
+	const idle = "[ACC:A] stream 'IDLE' messages"
+	for _, tc := range []struct {
+		filter string
+		all    bool
+		queues int
+	}{
+		{queues: 3},
+		{all: true, queues: 4},
+		// The filter contains a space, so it must be query-escaped.
+		{filter: " messages", queues: 2},
+		{filter: " messages", all: true, queues: 3},
+	} {
+		got := collect(NewIpqueueszCollector("", tc.filter, tc.all, servers))
+		if len(got) != tc.queues {
+			t.Fatalf("filter %q all %v: expected %d queues, got %v", tc.filter, tc.all, tc.queues, got)
+		}
+		if v := got["[ACC:A] stream 'ORDERS' messages"]; v != [2]float64{81234, 512} {
+			t.Fatalf("Unexpected pending/in_progress %v", v)
+		}
+		if v, ok := got[idle]; ok != tc.all || v != [2]float64{} {
+			t.Fatalf("filter %q all %v: unexpected idle queue in %v", tc.filter, tc.all, got)
+		}
+		if _, ok := got["System recvQ"]; ok != (tc.filter == "") {
+			t.Fatalf("Filter %q not applied: %v", tc.filter, got)
+		}
 	}
 
-	// The filter contains a space, so it must be query-escaped.
-	filtered := collect(NewIpqueueszCollector("", " messages", servers))
-	if len(filtered) != 2 {
-		t.Fatalf("Expected 2 stream queues, got %v", filtered)
-	}
-	if _, ok := filtered["System recvQ"]; ok {
-		t.Fatalf("Filter not applied: %v", filtered)
-	}
-
-	if got := collect(NewCollector(CoreSystem, "ipqueuesz", "", servers)); !maps.Equal(got, all) {
-		t.Fatalf("Expected NewCollector to report %v, got %v", all, got)
+	want := collect(NewIpqueueszCollector("", "", false, servers))
+	if got := collect(NewCollector(CoreSystem, "ipqueuesz", "", servers)); !maps.Equal(got, want) {
+		t.Fatalf("Expected NewCollector to report %v, got %v", want, got)
 	}
 }

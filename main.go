@@ -147,9 +147,12 @@ func main() {
 	flag.BoolVar(&opts.GetAccountz, "accountz", false, "Get account details metrics.")
 	flag.BoolVar(&opts.GetLeafz, "leafz", false, "Get leaf metrics.")
 	flag.BoolVar(&opts.GetExpvarz, "expvarz", false, "Get the server's Go runtime memory and GC metrics from /debug/vars.")
-	flag.BoolVar(&opts.GetIpqueuesz, "ipqueuesz", false, "Get internal queue metrics (non-empty queues only).")
+	flag.BoolVar(&opts.GetIpqueuesz, "ipqueuesz", false, "Get internal queue metrics.")
+	flag.BoolVar(&opts.IpqueueszAll, "ipqueuesz_all", false,
+		"Also report internal queues that are empty, as zeros (passes all=1). "+
+			"Can be expensive without -ipqueuesz_filter. Requires -ipqueuesz.")
 	flag.StringVar(&opts.IpqueueszFilter, "ipqueuesz_filter", "",
-		"Only report internal queues whose name contains this string (e.g. \" messages\").")
+		"Only report internal queues whose name contains this string (e.g. \" messages\"). Requires -ipqueuesz.")
 	flag.BoolVar(&opts.GetRoutez, "routez", false, "Get route metrics.")
 	flag.BoolVar(&opts.GetSubz, "subz", false, "Get subscription metrics.")
 	flag.BoolVar(&opts.GetVarz, "varz", false, "Get general metrics.")

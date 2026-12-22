@@ -36,16 +36,17 @@ type ipqueueszCollector struct {
 }
 
 // NewIpqueueszCollector creates a collector for the server's internal queues.
-// The server only reports queues that are not empty; filter, when set, keeps
-// only queues whose name contains it (e.g. " messages" for stream ingest).
+// filter, when set, keeps only queues whose name contains it (e.g. " messages"
+// for stream ingest). Empty queues are omitted unless all is true.
 // Options such as WithHTTPClient configure how the endpoint is polled.
-func NewIpqueueszCollector(prefix, filter string, servers []*CollectedServer, opts ...Option) prometheus.Collector {
+func NewIpqueueszCollector(prefix, filter string, all bool, servers []*CollectedServer,
+	opts ...Option) prometheus.Collector {
 	return newIpqueueszCollector(getSystem(CoreSystem, prefix), ipqueueszEndpoint, servers,
-		filter, httpClientFrom(opts))
+		filter, all, httpClientFrom(opts))
 }
 
 func newIpqueueszCollector(system, endpoint string, servers []*CollectedServer,
-	filter string, hc *http.Client) prometheus.Collector {
+	filter string, all bool, hc *http.Client) prometheus.Collector {
 	labels := []string{"server_id", "queue"}
 	nc := &ipqueueszCollector{
 		httpClient: hc,
@@ -64,6 +65,9 @@ func newIpqueueszCollector(system, endpoint string, servers []*CollectedServer,
 	}
 
 	query := url.Values{}
+	if all {
+		query.Set("all", "1")
+	}
 	if filter != "" {
 		query.Set("queues", filter)
 	}

@@ -512,7 +512,7 @@ func NewCollector(system, endpoint, prefix string, servers []*CollectedServer, o
 		return newExpvarzCollector(getSystem(system, prefix), endpoint, servers, hc)
 	}
 	if isIpqueueszEndpoint(system, endpoint) {
-		return newIpqueueszCollector(getSystem(system, prefix), endpoint, servers, "", hc)
+		return newIpqueueszCollector(getSystem(system, prefix), endpoint, servers, "", false, hc)
 	}
 	if isJszEndpoint(system) {
 		return newJszCollector(getSystem(system, prefix), endpoint, servers, []string{}, []string{}, hc)

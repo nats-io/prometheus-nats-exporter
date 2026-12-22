@@ -96,13 +96,24 @@ func RunAccstatzStaticServer(wg *sync.WaitGroup) *http.Server {
 }
 
 // RunIpqueueszStaticServer runs an ipqueuesz static server that applies the
-// "queues" name filter the way nats-server does.
+// "all" and "queues" query parameters the way nats-server does.
 func RunIpqueueszStaticServer(wg *sync.WaitGroup) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ipqueuesz", func(w http.ResponseWriter, r *http.Request) {
+		var all bool
+		if v := r.URL.Query().Get("all"); v != "" {
+			var err error
+			if all, err = strconv.ParseBool(v); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
 		filter := r.URL.Query().Get("queues")
 		queues := map[string]server.IpqueueszStatusIPQ{}
 		for name, q := range IpqueueszTestResponse() {
+			if !all && q.Pending == 0 && q.InProgress == 0 {
+				continue
+			}
 			if strings.Contains(name, filter) {
 				queues[name] = q
 			}
@@ -124,6 +135,7 @@ func IpqueueszTestResponse() map[string]server.IpqueueszStatusIPQ {
 	return map[string]server.IpqueueszStatusIPQ{
 		"[ACC:A] stream 'ORDERS' messages": {Pending: 81234, InProgress: 512},
 		"[ACC:A] stream 'EVENTS' messages": {Pending: 7},
+		"[ACC:A] stream 'IDLE' messages":   {},
 		"System recvQ":                     {Pending: 3, InProgress: 1},
 	}
 }

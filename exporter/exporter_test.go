@@ -806,10 +806,12 @@ func TestExporterIpqueuesz(t *testing.T) {
 		name         string
 		prefix       string
 		filter       string
+		all          bool
 		metricPrefix string
 	}{
 		{name: "default", metricPrefix: "gnatsd"},
 		{name: "filtered_custom_prefix", prefix: "nats", filter: " messages", metricPrefix: "nats"},
+		{name: "filtered_all", filter: " messages", all: true, metricPrefix: "gnatsd"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := getStaticExporterTestOptions()
@@ -817,6 +819,7 @@ func TestExporterIpqueuesz(t *testing.T) {
 			opts.ListenPort = 0
 			opts.GetIpqueuesz = true
 			opts.IpqueueszFilter = tc.filter
+			opts.IpqueueszAll = tc.all
 			opts.Prefix = tc.prefix
 
 			exp := NewExporter(opts)
@@ -833,6 +836,13 @@ func TestExporterIpqueuesz(t *testing.T) {
 				"[ACC:A] stream 'ORDERS' messages", opts.NATSServerTag)
 			assertMetricValue(t, body, tc.metricPrefix+"_ipqueuesz_pending"+labels, 81234)
 			assertMetricValue(t, body, tc.metricPrefix+"_ipqueuesz_in_progress"+labels, 512)
+			idle := fmt.Sprintf("{queue=%q,server_id=%q}", "[ACC:A] stream 'IDLE' messages", opts.NATSServerTag)
+			if tc.all {
+				assertMetricValue(t, body, tc.metricPrefix+"_ipqueuesz_pending"+idle, 0)
+				assertMetricValue(t, body, tc.metricPrefix+"_ipqueuesz_in_progress"+idle, 0)
+			} else if strings.Contains(body, idle) {
+				t.Fatal("Unexpected empty queue without IpqueueszAll")
+			}
 			if strings.Contains(body, "System recvQ") != (tc.filter == "") {
 				t.Fatalf("Unexpected system queue presence for filter %q", tc.filter)
 			}
