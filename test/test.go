@@ -122,9 +122,9 @@ func RunIpqueueszStaticServer(wg *sync.WaitGroup) *http.Server {
 // IpqueueszTestResponse is the fixture served by RunIpqueueszStaticServer.
 func IpqueueszTestResponse() map[string]server.IpqueueszStatusIPQ {
 	return map[string]server.IpqueueszStatusIPQ{
-		"[ACC:backend] stream 'inactive-bet-stake-2' messages": {Pending: 81234, InProgress: 512},
-		"[ACC:backend] stream 'balance-transfer-1' messages":   {Pending: 7},
-		"Route Outbound": {Pending: 3, InProgress: 1},
+		"[ACC:A] stream 'ORDERS' messages": {Pending: 81234, InProgress: 512},
+		"[ACC:A] stream 'EVENTS' messages": {Pending: 7},
+		"System recvQ":                     {Pending: 3, InProgress: 1},
 	}
 }
 

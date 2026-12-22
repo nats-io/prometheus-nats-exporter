@@ -1576,7 +1576,7 @@ func TestIpqueuesz(t *testing.T) {
 	if len(all) != 3 {
 		t.Fatalf("Expected 3 queues, got %v", all)
 	}
-	if v := all["[ACC:backend] stream 'inactive-bet-stake-2' messages"]; v != [2]float64{81234, 512} {
+	if v := all["[ACC:A] stream 'ORDERS' messages"]; v != [2]float64{81234, 512} {
 		t.Fatalf("Unexpected pending/in_progress %v", v)
 	}
 
@@ -1585,7 +1585,7 @@ func TestIpqueuesz(t *testing.T) {
 	if len(filtered) != 2 {
 		t.Fatalf("Expected 2 stream queues, got %v", filtered)
 	}
-	if _, ok := filtered["Route Outbound"]; ok {
+	if _, ok := filtered["System recvQ"]; ok {
 		t.Fatalf("Filter not applied: %v", filtered)
 	}
 }
