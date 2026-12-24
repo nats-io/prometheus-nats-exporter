@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -342,6 +343,45 @@ func TestVarz(t *testing.T) {
 	}
 
 	verifyCollector(CoreSystem, url, "varz", cases, t)
+}
+
+func TestLabelMetricsWithMultipleServers(t *testing.T) {
+	var versionA atomic.Value
+	versionA.Store("2.14.0")
+	varz := func(name string, version func() string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprintf(w, `{"server_id": %q, "server_name": %q, "version": %q, "connections": 1}`,
+				"ID_"+name, name, version())
+		}))
+	}
+	a := varz("a", func() string { return versionA.Load().(string) })
+	defer a.Close()
+	b := varz("b", func() string { return "2.15.1" })
+	defer b.Close()
+
+	coll := NewCollector(CoreSystem, "varz", "", []*CollectedServer{{ID: "a", URL: a.URL}, {ID: "b", URL: b.URL}})
+
+	check := func(metricName string, want map[string]string) {
+		t.Helper()
+		samples, err := collectorSamples(coll, []string{metricName})
+		if err != nil {
+			t.Fatalf("Unable to collect samples: %v", err)
+		}
+		got := make(map[string]string)
+		for _, sample := range samples[metricName] {
+			got[sample.labels["server_id"]] = sample.labels["value"]
+		}
+		if len(samples[metricName]) != len(want) || !maps.Equal(got, want) {
+			t.Fatalf("%s = %v, want one series per server: %v", metricName, samples[metricName], want)
+		}
+	}
+
+	check("gnatsd_varz_version", map[string]string{"a": "2.14.0", "b": "2.15.1"})
+	check("gnatsd_varz_server_name", map[string]string{"a": "a", "b": "b"})
+
+	// After an upgrade only the new version of that server is left.
+	versionA.Store("2.15.1")
+	check("gnatsd_varz_version", map[string]string{"a": "2.15.1", "b": "2.15.1"})
 }
 
 func TestStartAndConfigLoadTimeVarz(t *testing.T) {
