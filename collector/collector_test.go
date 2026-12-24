@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -396,6 +397,55 @@ func TestConnz(t *testing.T) {
 	defer nc.Close()
 
 	verifyCollector(CoreSystem, url, "connz", cases, t)
+}
+
+// /connz lists 1024 connections by default, the metrics must cover all of them.
+func TestConnzMoreConnectionsThanDefaultLimit(t *testing.T) {
+	const total = 1500
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit := 1024
+		if v := r.URL.Query().Get("limit"); v != "" {
+			var err error
+			if limit, err = strconv.Atoi(v); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		conns := make([]map[string]any, 0, total)
+		for cid := 1; cid <= min(limit, total); cid++ {
+			conn := map[string]any{"cid": cid, "kind": "Client", "in_msgs": 2, "subscriptions": 1}
+			if r.URL.Query().Get("auth") == "true" {
+				conn["account"] = "A"
+			}
+			conns = append(conns, conn)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"num_connections": len(conns), "total": total, "offset": 0, "limit": limit, "connections": conns,
+		})
+	}))
+	defer ts.Close()
+
+	for _, endpoint := range []string{"connz", "connz_detailed"} {
+		t.Run(endpoint, func(t *testing.T) {
+			samples, err := collectMetricSamples(CoreSystem, ts.URL, endpoint, "", []string{
+				"gnatsd_connz_num_connections", "gnatsd_connz_total", "gnatsd_connz_subscriptions", "gnatsd_connz_uptime",
+			})
+			if err != nil {
+				t.Fatalf("Unable to collect samples: %v", err)
+			}
+			server := map[string]string{"server_id": "id", "cid": ""}
+			assertMetricSample(t, samples, "gnatsd_connz_total", server, total)
+			assertMetricSample(t, samples, "gnatsd_connz_num_connections", server, total)
+			assertMetricSample(t, samples, "gnatsd_connz_subscriptions", server, total)
+			if endpoint == "connz_detailed" {
+				if got := len(samples["gnatsd_connz_uptime"]); got != total {
+					t.Fatalf("got the details of %d connections, want %d", got, total)
+				}
+				last := map[string]string{"cid": strconv.Itoa(total), "account": "A"}
+				assertMetricSample(t, samples, "gnatsd_connz_subscriptions", last, 1)
+			}
+		})
+	}
 }
 
 func TestHealthz(t *testing.T) {

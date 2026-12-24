@@ -235,11 +235,34 @@ func (nc *connzCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- nc.limit
 }
 
+// getConnz returns all the connections of a server. By default /connz lists only
+// the first 1024, so when there are more, ask again with a limit that fits them.
+func (nc *connzCollector) getConnz(serverURL string) (*Connz, error) {
+	var resp Connz
+	if err := getMetricURL(nc.httpClient, serverURL, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Total <= resp.NumConnections {
+		return &resp, nil
+	}
+
+	separator := "?"
+	if strings.Contains(serverURL, "?") {
+		separator = "&"
+	}
+	allURL := fmt.Sprintf("%s%slimit=%.0f", serverURL, separator, resp.Total)
+	var all Connz
+	if err := getMetricURL(nc.httpClient, allURL, &all); err != nil {
+		return nil, err
+	}
+	return &all, nil
+}
+
 // Collect gathers the server connz metrics.
 func (nc *connzCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, server := range nc.servers {
-		var resp Connz
-		if err := getMetricURL(nc.httpClient, server.URL, &resp); err != nil {
+		resp, err := nc.getConnz(server.URL)
+		if err != nil {
 			Debugf("ignoring server %s: %v", server.ID, err)
 			continue
 		}
