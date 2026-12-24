@@ -270,7 +270,9 @@ func (nc *NATSCollector) collectStatsFromRequests(
 				if stat.time {
 					m.WithLabelValues(id).Set(parseDateString(v))
 				} else {
-					m.Reset()
+					// Drop the previous value of this server only: the gauge
+					// also holds the series of the other servers.
+					m.DeletePartialMatch(prometheus.Labels{"server_id": id})
 					m.With(prometheus.Labels{"server_id": id, "value": v}).Set(1)
 				}
 			default:
