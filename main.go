@@ -218,37 +218,9 @@ necessary.`)
 		noticePlainHTTPURLs(args)
 	}
 
-	switch {
-	case len(args) == 1 && opts.UseInternalServerID:
-		// Pick the server id from the /varz endpoint info.
-		url := flag.Args()[0]
-		id := collector.GetServerIDFromVarz(url, opts.RetryInterval, collector.WithHTTPClient(opts.HTTPClient))
-		if err := exp.AddServer(id, url); err != nil {
-			collector.Fatalf("Unable to setup server in exporter: %s, %s: %v", id, url, err)
-		}
-
-	case len(args) == 1 && opts.UseServerName:
-		// Pick the server name from the /varz endpoint info.
-		url := flag.Args()[0]
-		id := collector.GetServerNameFromVarz(url, opts.RetryInterval, collector.WithHTTPClient(opts.HTTPClient))
-		if err := exp.AddServer(id, url); err != nil {
-			collector.Fatalf("Unable to setup server in exporter: %s, %s: %v", id, url, err)
-		}
-
-	default:
-		// For each URL specified, add the NATS server with the optional ID.
-		for _, arg := range args {
-			// This should make the http request to get the server id
-			// that is returned from /varz.
-			id, url, err := parseServerIDAndURL(arg)
-			if err != nil {
-				collector.Fatalf("Unable to parse URL %q: %v", arg, err)
-			}
-			if err := exp.AddServer(id, url); err != nil {
-				collector.Fatalf("Unable to setup server in exporter: %s, %s: %v",
-					id, url, err)
-			}
-		}
+	if err := addServers(args, opts, exp.AddServer); err != nil {
+		collector.Fatalf("%v", err)
+		return
 	}
 
 	// Start the exporter.
@@ -258,4 +230,26 @@ necessary.`)
 
 	<-c
 	exp.Stop()
+}
+
+func addServers(args []string, opts *exporter.NATSExporterOptions, add func(string, string) error) error {
+	for _, arg := range args {
+		id, endpoint, err := parseServerIDAndURL(arg)
+		if err != nil {
+			return fmt.Errorf("unable to parse URL: %w", err)
+		}
+		// A supplied tag takes precedence over discovery for this server.
+		if endpoint == arg {
+			switch {
+			case opts.UseInternalServerID:
+				id = collector.GetServerIDFromVarz(endpoint, opts.RetryInterval, collector.WithHTTPClient(opts.HTTPClient))
+			case opts.UseServerName:
+				id = collector.GetServerNameFromVarz(endpoint, opts.RetryInterval, collector.WithHTTPClient(opts.HTTPClient))
+			}
+		}
+		if err := add(id, endpoint); err != nil {
+			return fmt.Errorf("unable to set up server in exporter: %w", err)
+		}
+	}
+	return nil
 }
