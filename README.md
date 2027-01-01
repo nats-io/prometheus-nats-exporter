@@ -44,6 +44,10 @@ docker run natsio/prometheus-nats-exporter:latest
 
 ## Usage
 
+With multiple monitoring URLs, `-use_internal_server_id` or `-use_internal_server_name`
+looks up each untagged server in its own `/varz` endpoint before the exporter starts.
+An explicit `tag,url` keeps its tag. If both flags are set, the ID takes precedence.
+
 ```bash
 prometheus-nats-exporter <flags> url
 # ./prometheus-nats-exporter
